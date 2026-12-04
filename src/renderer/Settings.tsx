@@ -617,6 +617,8 @@ function AiTab({ onChanged, platform }: { onChanged: () => void; platform: strin
   const [key, setKey] = useState('');
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [testing, setTesting] = useState(false);
+  const [models, setModels] = useState<string[] | null>(null);
+  const [detecting, setDetecting] = useState(false);
   const load = (s: AiStatus) => {
     setSt(s);
     setF({ baseUrl: s.config.baseUrl, model: s.config.model });
@@ -654,16 +656,27 @@ function AiTab({ onChanged, platform }: { onChanged: () => void; platform: strin
     }
     setTesting(false);
   };
-  const preset = (baseUrl: string, model: string) => setF({ baseUrl, model: f.model || model });
+  const preset = (baseUrl: string, model: string, replaceModel = false) =>
+    setF({ baseUrl, model: replaceModel ? model : f.model || model });
+  const detectModels = async () => {
+    setDetecting(true);
+    setModels(null);
+    const res = await attempt(() => api.aiListModels({ baseUrl: f.baseUrl }, key));
+    setDetecting(false);
+    if (res) {
+      setModels(res);
+      if (!res.length) toast('连上了服务，但还没有拉取任何模型', 'info');
+    }
+  };
   return (
     <div className="ai-form" data-testid="ai-tab">
       <h3>AI 模型（可选，默认关闭）</h3>
-      <p className="muted">素库的全部功能不用 AI 都能用，默认也不联网。想让 AI 帮忙起草知识条目、归纳回答，可以在这里接一个模型：本机的（Ollama、LM Studio）或云上的都行，只要是 OpenAI 兼容的接口。</p>
+      <p className="muted">素库的全部功能不用 AI 都能用，默认也不联网。想让 AI 帮忙分析乱文件、起草知识条目、归纳回答，可以在这里接一个模型：本机的（Ollama、LM Studio）或云上的都行，只要是 OpenAI 兼容的接口。</p>
       <div className={`ai-switch ${st.config.enabled ? 'on' : ''}`}>
         <label className="switch"><input type="checkbox" checked={st.config.enabled} onChange={(e) => toggle(e.target.checked)} data-testid="ai-enabled" /><span /></label>
         <div>
           <b data-testid="ai-state">{st.config.enabled ? (st.ready ? 'AI 已开启' : 'AI 已开启，但设置不完整') : 'AI 未开启'}</b>
-          <div className="muted small">{st.config.enabled ? '只在你点「AI 起草」「AI 回答」「测试连接」时才发送请求。' : '现在素库不会向任何地址发送任何内容。'}</div>
+          <div className="muted small">{st.config.enabled ? '只在你点「AI 分析文件」「AI 起草」「AI 回答」「测试连接」时才发送请求。' : '现在素库不会向任何地址发送任何内容。'}</div>
         </div>
       </div>
       <label className="form-row"><span>接口地址（Base URL）</span>
@@ -671,13 +684,29 @@ function AiTab({ onChanged, platform }: { onChanged: () => void; platform: strin
       </label>
       <div className="muted small" style={{ margin: '-6px 0 12px' }}>
         常用：
-        <button className="link" onClick={() => preset('http://127.0.0.1:11434/v1', 'qwen2.5:7b')}>Ollama（本机）</button>
+        <button className="link" onClick={() => preset('http://127.0.0.1:11434/v1', 'qwen2.5vl:7b', true)} data-testid="ai-preset-ollama-vl">Ollama 视觉版 (qwen2.5vl:7b)</button>
+        <button className="link" onClick={() => preset('http://127.0.0.1:11434/v1', 'qwen2.5:7b')}>Ollama 纯文字 (qwen2.5:7b)</button>
         <button className="link" onClick={() => preset('http://127.0.0.1:1234/v1', '')}>LM Studio（本机）</button>
         云服务填服务商给的 https 地址，一般以 /v1 结尾。
       </div>
       <label className="form-row"><span>模型名称</span>
-        <input className="input mono" value={f.model} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder="例如 qwen2.5:7b、deepseek-chat" data-testid="ai-model" />
+        <div className="row gap center">
+          <input className="input mono" style={{ flex: 1 }} value={f.model} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder="例如 qwen2.5vl:7b、qwen2.5:7b" data-testid="ai-model" />
+          <button type="button" className="btn btn-sm" onClick={() => void detectModels()} disabled={detecting || !f.baseUrl.trim()} data-testid="ai-detect-models">
+            {detecting ? '检测中…' : '检测本机模型'}
+          </button>
+        </div>
       </label>
+      {models && models.length > 0 && (
+        <div className="row gap center" style={{ flexWrap: 'wrap', margin: '-6px 0 12px' }} data-testid="ai-detected-models">
+          <span className="muted small">已检测到模型：</span>
+          {models.map((m) => (
+            <button key={m} type="button" className={`chip ${f.model === m ? 'chip-on' : ''}`} onClick={() => setF({ ...f, model: m })}>
+              {m}
+            </button>
+          ))}
+        </div>
+      )}
       <label className="form-row"><span>API Key <span className="muted">（本机模型一般不用填）</span></span>
         <input className="input mono" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={st.hasKey ? '已保存（不显示）。要换的话在这里填新的' : '没有就留空'} autoComplete="off" data-testid="ai-key" />
       </label>
@@ -695,6 +724,7 @@ function AiTab({ onChanged, platform }: { onChanged: () => void; platform: strin
       <div className="notice ai-sent" data-testid="ai-sent-note">
         <b>打开后，会发送什么</b>
         <ul>
+          <li>AI 分析文件：你选的那些文件的文件名、所在相对路径、文本摘录和（如勾选）图片缩略图；分析完由你确认后才修改分类/备注或加入整理队列。</li>
           <li>AI 起草：你选的那些文件里<b>提取出的文字</b>和文件名（每个文件最多前 6000 字）。开始前会列出清单让你确认。</li>
           <li>AI 回答：你的问题，加上本机搜索找到的那几条知识和文件段落。没搜到内容时不发请求，直接告诉你「资料里没有找到」。</li>
           <li>不会发送：原文件本身、文件路径、没被选中或没被搜到的内容、标签和字段、密码保险箱里的任何东西。</li>

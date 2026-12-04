@@ -6,7 +6,7 @@ import { PublishModal } from './Social';
 import { attempt, catColor, Icon, toast } from './ui';
 import { KbFileSection } from './Knowledge';
 
-export interface DetailKb { openEntry: (id: number) => void; newFromFile: (f: { id: number; name: string }) => void; aiDraft: (f: { id: number; name: string }) => void; settings: () => void }
+export interface DetailKb { openEntry: (id: number) => void; newFromFile: (f: { id: number; name: string }) => void; aiDraft: (f: { id: number; name: string }) => void; aiAnalyze?: (ids: number[]) => void; settings: () => void }
 
 export function FieldInput({ field, value, onSave, compact = false }: { field: FieldDef; value: string | undefined; onSave: (v: unknown) => void; compact?: boolean }) {
   const [v, setV] = useState(value ?? '');
@@ -110,6 +110,9 @@ export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, kb }: 
         <div className="detail-actions">
           <button className="btn btn-primary btn-sm" disabled={offline} onClick={() => attempt(() => api.openFile(f.id))}><Icon name="open" size={14} /> 用默认程序打开</button>
           <button className="btn btn-sm" disabled={offline} onClick={() => attempt(() => api.showInFolder(f.id))}><Icon name="folder" size={14} /> 在资源管理器中显示</button>
+          {kb?.aiAnalyze && (
+            <button className="btn btn-sm" disabled={offline} onClick={() => kb.aiAnalyze!([f.id])} data-testid="detail-ai-analyze"><Icon name="wand" size={14} /> AI 分析</button>
+          )}
           <button className={`btn btn-sm ${f.favorite ? 'btn-on' : ''}`} onClick={() => attempt(async () => { await api.setFavorite([f.id], !f.favorite); await changed(); })} title="收藏"><Icon name="star" size={14} /></button>
         </div>
 

@@ -51,26 +51,77 @@ function answerReply(user) {
   return items.slice(0, 2).map((i, k) => `- ${i.line.replace(/[。；;]+$/, '')}${k === 0 ? ` [${i.n}]` : `【${i.n}】`}`).join('\n');
 }
 
+function userText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((p) => (p?.type === 'text' ? p.text : p?.type === 'image_url' ? '[image]' : '')).join('\n');
+  return '';
+}
+
+function fileAiReply(user) {
+  const m = /文件名：([^\n]+)/.exec(user);
+  const name = m ? m[1].trim() : '未知文件';
+  const hasImg = user.includes('[image]');
+  if (/\.(png|jpg|jpeg|webp)$/i.test(name)) {
+    return JSON.stringify({
+      summary: `${hasImg ? '通过图片内容识别为' : '判断为'}锻造轮毂展示图片`,
+      category: '品牌素材',
+      owner: 'company',
+      tags: ['轮毂', '产品图'],
+      suggestedFolder: '品牌素材/轮毂展示图',
+      suggestedName: '锻造轮毂产品展示图',
+      confidence: 'high',
+      reason: hasImg ? '结合图片画面与文件名判断' : '根据图片扩展名与路径判断',
+    });
+  }
+  return JSON.stringify({
+    summary: '沙特客户报价与出口认证资料文档',
+    category: '合同单据',
+    owner: 'company',
+    tags: ['报价', '沙特客户'],
+    suggestedFolder: '合同单据/客户报价',
+    suggestedName: '沙特客户_出口报价单',
+    confidence: 'high',
+    reason: '文档正文包含报价与客户条款',
+  });
+}
+
 export async function startMockAi() {
   const requests = [];
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
+      if (req.method === 'GET' && req.url.endsWith('/models')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ object: 'list', data: [{ id: 'qwen2.5vl:7b' }, { id: 'qwen2.5:7b' }] }));
+      }
       let body = {};
       try {
         body = JSON.parse(raw || '{}');
       } catch { /* recorded as empty */ }
       const messages = Array.isArray(body.messages) ? body.messages : [];
       const system = messages.find((m) => m.role === 'system')?.content ?? '';
-      const user = messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n');
-      const kind = user.includes('请只回复两个字') ? 'test' : system.includes('岗位知识条目') ? 'draft' : 'answer';
+      const user = messages.filter((m) => m.role === 'user').map((m) => userText(m.content)).join('\n');
+      const kind = user.includes('请只回复两个字')
+        ? 'test'
+        : system.includes('文件归档与内容识别助手')
+          ? 'fileai'
+          : system.includes('岗位知识条目')
+            ? 'draft'
+            : 'answer';
       requests.push({ method: req.method, url: req.url, auth: req.headers.authorization ?? '', model: body.model, kind, user, system });
       if (req.method !== 'POST' || !req.url.endsWith('/chat/completions')) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: { message: 'not found' } }));
       }
-      const content = kind === 'test' ? '收到' : kind === 'draft' ? draftReply(user) : answerReply(user);
+      const content =
+        kind === 'test'
+          ? '收到'
+          : kind === 'fileai'
+            ? fileAiReply(user)
+            : kind === 'draft'
+              ? draftReply(user)
+              : answerReply(user);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ id: 'mock', object: 'chat.completion', model: body.model, choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] }));
     });

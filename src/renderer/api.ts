@@ -9,6 +9,10 @@ import type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput
 import type { AskResult, EntryHit, PassageHit } from '../core/kbsearch';
 import type { AiAnswer, ContextItem } from '../core/kbai';
 import type { AiConfig } from '../core/ai';
+import type {
+  ApplyFileAnalysisItem, FileAiConfidence, FileAiOwner, FileAnalysisBatchResult,
+  FileAnalysisPreviewItem, FileAnalysisResult,
+} from '../core/fileai';
 import type { HandbookOptions } from '../core/kbexport';
 import type { DailySummary, DailyDriveStat, DailyReminderBrief } from '../core/daily';
 import type { OnboardingTemplate, OnboardingTemplateId, OwnerGuess, QuickFolderOption, OnboardingSummary, OnboardingResult } from '../core/onboarding';
@@ -18,6 +22,7 @@ export type { FileRow, QueryFilter, RootRec, SmartFolder, AppConfig, VersionGrou
 export type { TagInfo, UnfinishedKind, MetaSnapshot, ContentMode, TriageKey, ReminderItem, NewReminder, Rule, NewRule, FilePlan, RuleLogRec, QueueItem, Condition, Action, Trigger, Change };
 export type { PublishRecord, NewPublishRecord, PublishStatus, VaultEntrySummary, VaultEntry, EntryInput, GenOptions };
 export type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput, KbOwner, KbSort, AskResult, EntryHit, PassageHit, AiAnswer, ContextItem, AiConfig, HandbookOptions };
+export type { ApplyFileAnalysisItem, FileAiConfidence, FileAiOwner, FileAnalysisBatchResult, FileAnalysisPreviewItem, FileAnalysisResult };
 export type { DailySummary, DailyDriveStat, DailyReminderBrief };
 export type { OnboardingTemplate, OnboardingTemplateId, OwnerGuess, QuickFolderOption, OnboardingSummary, OnboardingResult };
 export type { WorkLogRange, WorkLogAction, WorkLogOptions, WorkLogItem, WorkLogProjectGroup, WorkLogDay, WorkLogResult };
@@ -245,6 +250,10 @@ export const api = {
   aiSetKey: (key: string) => call<AiStatus>('aiSetKey', key),
   aiClearKey: () => call<AiStatus>('aiClearKey'),
   aiTest: (patch: Partial<AiConfig> = {}, typedKey = '') => call<{ ms: number; reply: string; model: string }>('aiTest', patch, typedKey),
+  aiListModels: (draft?: { baseUrl?: string }, typedKey = '') => call<string[]>('aiListModels', draft, typedKey),
+  aiFileAnalyzePreview: (fileIds: number[]) => call<{ files: FileAnalysisPreviewItem[]; skipped: number; isLocal: boolean }>('aiFileAnalyzePreview', fileIds),
+  aiAnalyzeFiles: (fileIds: number[], opts: { includeImages?: boolean } = {}) => call<FileAnalysisBatchResult>('aiAnalyzeFiles', fileIds, opts),
+  aiApplyFileAnalyses: (items: ApplyFileAnalysisItem[]) => call<{ applied: number; queued: number; rootIds: number[] }>('aiApplyFileAnalyses', items),
   // ---- v0.5 PRD v5 Batch 1
   dailySummary: () => call<DailySummary>('dailySummary'),
   inboxFromPath: (filePath: string) => call<{ file: FileRow; added: boolean }>('inboxFromPath', filePath),

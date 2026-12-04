@@ -24,7 +24,11 @@ import { applyOnboarding, getQuickFolders, ONBOARDING_TEMPLATES, previewOnboardi
 import { buildWeeklyReportMarkdown, buildWorkLog, type WorkLogOptions } from '../core/worklog';
 import { RootWatcher } from './watcher';
 import type { ShellMenuStatus } from './shellMenu';
-import { aiReady, AiError, chat, isLoopback, KeyStore, normalizeAiConfig, validateAiConfig, type AiConfig, type Crypt } from '../core/ai';
+import { aiReady, AiError, chat, isLoopback, KeyStore, listModels, normalizeAiConfig, validateAiConfig, type AiConfig, type Crypt } from '../core/ai';
+import {
+  applyFileAnalyses, buildFileContext, runFileAnalysisBatch,
+  type ApplyFileAnalysisItem, type FileAnalysisBatchResult, type FileAnalysisInput, type FileAnalysisPreviewItem,
+} from '../core/fileai';
 import * as kb from '../core/knowledge';
 import { ask } from '../core/kbsearch';
 import { draftBatches, MAX_BATCHES, PER_FILE_CHARS, proposalToInput, runAnswer, runDraft, type ChatFn, type DraftFile } from '../core/kbai';
@@ -1048,6 +1052,96 @@ export class Api {
     const t0 = Date.now();
     const reply = await chat({ baseUrl: c.baseUrl, model: c.model, key: typedKey.trim() || this.aiKeys().get(), messages: [{ role: 'user', content: '请只回复两个字：收到' }], maxTokens: 20, timeoutMs: 30000 });
     return { ms: Date.now() - t0, reply: reply.trim().slice(0, 60), model: c.model };
+  }
+  async aiListModels(draft?: { baseUrl?: string }, typedKey = ''): Promise<string[]> {
+    const baseUrl = String(draft?.baseUrl ?? this.aiConfig().baseUrl ?? '').trim();
+    if (!baseUrl) throw new Error('请先填写接口地址');
+    const c = normalizeAiConfig({ ...this.aiConfig(), baseUrl, model: 'probe' });
+    const problem = validateAiConfig(c);
+    if (problem) throw new Error(problem);
+    return listModels(c.baseUrl, typedKey.trim() || this.aiKeys().get());
+  }
+
+  private fileAnalysisInputs(fileIds: number[]): { inputs: FileAnalysisInput[]; skipped: number } {
+    const seen = new Set<number>();
+    const ids: number[] = [];
+    for (const raw of fileIds ?? []) {
+      const id = Number(raw);
+      if (Number.isInteger(id) && id > 0 && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+      if (ids.length >= 50) break;
+    }
+    const inputs: FileAnalysisInput[] = [];
+    let skipped = Math.max(0, (fileIds?.length ?? 0) - ids.length);
+    for (const id of ids) {
+      const f = this.store.getFile(id);
+      const root = f ? this.store.getRoot(f.rootId) : undefined;
+      if (!f || !root || !root.online || !fs.existsSync(f.path)) {
+        skipped += 1;
+        continue;
+      }
+      const thumbPath = path.join(this.paths.thumbs, `${f.id}.jpg`);
+      const textSnippet = f.textStatus === 'ok' ? (this.content?.get(f.id)?.text ?? '') : '';
+      inputs.push({
+        id: f.id,
+        name: f.name,
+        path: f.path,
+        relPath: f.relPath,
+        ext: f.ext,
+        kind: f.kind,
+        size: f.size,
+        category: f.category,
+        rootId: f.rootId,
+        rootLabel: root.label,
+        rootMode: root.mode,
+        note: f.note,
+        tags: f.tags,
+        textSnippet,
+        thumbPath: fs.existsSync(thumbPath) ? thumbPath : undefined,
+      });
+    }
+    return { inputs, skipped };
+  }
+
+  aiFileAnalyzePreview(fileIds: number[]): { files: FileAnalysisPreviewItem[]; skipped: number; isLocal: boolean } {
+    const { inputs, skipped } = this.fileAnalysisInputs(fileIds);
+    const files: FileAnalysisPreviewItem[] = inputs.map((f) => {
+      const ctx = buildFileContext(f, { includeImages: true });
+      return {
+        id: f.id,
+        name: f.name,
+        kind: f.kind,
+        rootId: f.rootId,
+        rootLabel: f.rootLabel,
+        rootMode: f.rootMode,
+        hasText: ctx.text.length > 0,
+        hasImage: !!ctx.imageDataUrl,
+      };
+    });
+    return { files, skipped, isLocal: isLoopback(this.aiConfig().baseUrl) };
+  }
+
+  async aiAnalyzeFiles(fileIds: number[], opts: { includeImages?: boolean } = {}): Promise<FileAnalysisBatchResult> {
+    const send = this.aiChat();
+    const { inputs } = this.fileAnalysisInputs(fileIds);
+    if (!inputs.length) throw new Error('没有可分析的在线文件');
+    const c = this.aiConfig();
+    return runFileAnalysisBatch(inputs, this.store.getConfig().categories, send, {
+      includeImages: opts.includeImages,
+      local: isLoopback(c.baseUrl),
+      onProgress: (done, total, currentName) => this.emit({ type: 'file-ai-progress', done, total, currentName }),
+    });
+  }
+
+  aiApplyFileAnalyses(items: ApplyFileAnalysisItem[]): { applied: number; queued: number; rootIds: number[] } {
+    const res = applyFileAnalyses(this.store, items ?? []);
+    if (res.applied > 0 || res.queued > 0) {
+      this.emit({ type: 'index-changed', added: 0 });
+      this.hooks.trayRefresh?.();
+    }
+    return res;
   }
 
   // ------------------------------------------------------------------ knowledge base

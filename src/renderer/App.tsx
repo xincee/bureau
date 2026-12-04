@@ -15,6 +15,7 @@ import { SettingsModal } from './Settings';
 import { applyTheme } from './theme';
 import { runThumbWorker } from './thumbs';
 import { AddFolderModal, BatchFieldModal, DupesView, VersionsView } from './Views';
+import { FileAiModal } from './FileAiModal';
 import { WorkLogView } from './WorkLog';
 import { OnboardingModal } from './Onboarding';
 import { attempt, catColor, ConfirmHost, Icon, promptDialog, PromptHost, toast, Toasts } from './ui';
@@ -71,7 +72,7 @@ export function App() {
   const [focusId, setFocusId] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<number | null>(null);
   const [view, setView] = useState<'grid' | 'list'>('grid');
-  const [modal, setModal] = useState<null | { type: 'settings'; tab?: any } | { type: 'organize'; rootId?: number; fromQueue?: boolean } | { type: 'add'; path?: string } | { type: 'batchField' } | { type: 'onboarding' }>(null);
+  const [modal, setModal] = useState<null | { type: 'settings'; tab?: any } | { type: 'organize'; rootId?: number; fromQueue?: boolean } | { type: 'add'; path?: string } | { type: 'batchField' } | { type: 'onboarding' } | { type: 'fileai'; ids: number[] }>(null);
   const [triage, setTriage] = useState(false);
   const [qlId, setQlId] = useState<number | null>(null);
   const [content, setContent] = useState<ContentStatus | null>(null);
@@ -475,6 +476,15 @@ export function App() {
                   <h1>{navTitle(nav, state)}</h1>
                   <span className="count">{loading ? '…' : `${rows.length} 个文件`}</span>
                   <div className="spacer" />
+                  {(nav.kind === 'inbox' || nav.kind === 'uncategorized') && rows.length > 0 && (
+                    <button
+                      className="btn btn-sm"
+                      data-testid="inbox-ai-analyze"
+                      onClick={() => setModal({ type: 'fileai', ids: (ids.length ? ids : rows.slice(0, 30).map((r) => r.id)) })}
+                    >
+                      <Icon name="wand" size={14} /> AI 分析{ids.length ? `所选 ${ids.length} 个` : '当前文件'}
+                    </button>
+                  )}
                   {nav.kind === 'inbox' && rows.length > 0 && (
                     <>
                       <button className="btn btn-sm" data-testid="accept-all" onClick={() => attempt(async () => { const n = await api.acceptSuggestedCategory((ids.length ? ids : rows.map((r) => r.id))); await api.acceptSuggestions(ids.length ? ids : rows.map((r) => r.id)); toast(`已接受 ${n} 个文件的建议类别和字段`, 'ok'); await refreshAll(); })}>
@@ -555,6 +565,7 @@ export function App() {
                   <button className="btn btn-sm" onClick={() => setModal({ type: 'batchField' })}>填字段</button>
                   <button className="btn btn-sm" onClick={() => attempt(async () => { await api.setFavorite(batchIds, true); await refreshAll(); }, '已收藏')}><Icon name="star" size={14} /> 收藏</button>
                   <button className="btn btn-sm" onClick={() => attempt(async () => { await api.createVersionGroup(batchIds); await refreshAll(); }, '已组成版本组（最新修改的为当前版）')}><Icon name="layers" size={14} /> 组成版本组</button>
+                  <button className="btn btn-sm" onClick={() => setModal({ type: 'fileai', ids: batchIds })} data-testid="batch-ai-analyze"><Icon name="wand" size={14} /> AI 分析文件</button>
                   <div className="spacer" />
                   <button className="btn btn-sm btn-ghost" onClick={() => setSelected(new Set())}>取消选择</button>
                 </div>
@@ -594,7 +605,7 @@ export function App() {
         </section>
 
         {focusId !== null && <Detail id={focusId} dataVersion={dataVersion} state={state} onChanged={refreshAll} onSelect={(id) => setFocusId(id)}
-          kb={{ openEntry: (entryId) => openKb({ entryId }), newFromFile: (f) => setKbEdit({ file: f }), aiDraft: (f) => setKbDraft({ scope: { kind: 'files', ids: [f.id] }, label: f.name }), settings: kbAct.settings }} />}
+          kb={{ openEntry: (entryId) => openKb({ entryId }), newFromFile: (f) => setKbEdit({ file: f }), aiDraft: (f) => setKbDraft({ scope: { kind: 'files', ids: [f.id] }, label: f.name }), aiAnalyze: (fileIds) => setModal({ type: 'fileai', ids: fileIds }), settings: kbAct.settings }} />}
       </div>
 
       <footer className="statusbar">
@@ -609,6 +620,16 @@ export function App() {
       {modal?.type === 'add' && <AddFolderModal initialPath={modal.path} onClose={() => setModal(null)} onAdded={() => { if (nav.kind === 'home') go({ kind: 'inbox' }); void refreshAll(); }} />}
       {modal?.type === 'onboarding' && <OnboardingModal state={state} onClose={() => setModal(null)} onDone={() => { setModal(null); if (nav.kind === 'home') go({ kind: 'home' }); void refreshAll(); }} />}
       {modal?.type === 'batchField' && <BatchFieldModal state={state} ids={batchIds} onClose={() => setModal(null)} onDone={refreshAll} />}
+      {modal?.type === 'fileai' && (
+        <FileAiModal
+          fileIds={modal.ids}
+          state={state}
+          onClose={() => setModal(null)}
+          onChanged={refreshAll}
+          onSettings={() => setModal({ type: 'settings', tab: 'ai' })}
+          onOpenOrganize={(rootId) => setModal({ type: 'organize', rootId, fromQueue: true })}
+        />
+      )}
       {triage && <TriageOverlay state={state} onClose={() => { setTriage(false); void refreshAll(); }} onChanged={() => void loadState()} />}
       {qlId !== null && rows.some((r) => r.id === qlId) && (
         <QuickLook f={rows.find((r) => r.id === qlId)!} onClose={() => setQlId(null)} onStep={(d) => {

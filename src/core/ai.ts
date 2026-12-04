@@ -115,9 +115,13 @@ export class KeyStore {
 
 // ------------------------------------------------------------------------------------------------ HTTP client
 
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: string | ChatContentPart[];
 }
 
 export class AiError extends Error {
@@ -204,6 +208,62 @@ export async function chat(o: ChatOptions): Promise<string> {
   const text = j?.choices?.[0]?.message?.content;
   if (typeof text !== 'string') throw new AiError('AI 服务返回的不是预期的格式，请检查接口地址是不是 OpenAI 兼容接口（通常以 /v1 结尾）', 'bad');
   return text;
+}
+
+/** Query available model IDs from an OpenAI-compatible `/models` endpoint (with Ollama `/api/tags` fallback). */
+export async function listModels(
+  baseUrl: string,
+  key?: string | null,
+  fetchImpl?: FetchLike,
+): Promise<string[]> {
+  const clean = baseUrl.trim().replace(/\/+$/, '');
+  if (!clean) throw new AiError('请填写接口地址', 'bad');
+  const f: FetchLike = fetchImpl ?? ((url, init) => fetch(url, init));
+  const k = (key ?? '').trim();
+  const headers: Record<string, string> = { Accept: 'application/json', ...(k ? { Authorization: `Bearer ${k}` } : {}) };
+  const timeout = AbortSignal.timeout(15000);
+
+  const parseNames = (j: any): string[] => {
+    const pick = (arr: any[]): string[] => {
+      const out: string[] = [];
+      for (const x of arr) {
+        const s = String(x?.id ?? x?.name ?? x?.model ?? '').trim();
+        if (s && !out.includes(s)) out.push(s);
+      }
+      return out;
+    };
+    if (Array.isArray(j?.data)) return pick(j.data);
+    if (Array.isArray(j?.models)) return pick(j.models);
+    return [];
+  };
+
+  let res: Response;
+  try {
+    res = await f(`${clean}/models`, { method: 'GET', headers, body: undefined as any, signal: timeout });
+  } catch (e) {
+    throw networkError(e);
+  }
+  if (res.ok) {
+    try {
+      const names = parseNames(await res.json());
+      if (names.length) return names;
+    } catch {
+      /* try fallback below */
+    }
+  }
+  // Fallback for Ollama native /api/tags when baseUrl is http://127.0.0.1:11434 or .../v1.
+  const rootUrl = clean.replace(/\/v1$/i, '');
+  try {
+    const r2 = await f(`${rootUrl}/api/tags`, { method: 'GET', headers, body: undefined as any, signal: AbortSignal.timeout(10000) });
+    if (r2.ok) {
+      const names = parseNames(await r2.json());
+      if (names.length) return names;
+    }
+  } catch {
+    /* ignore fallback network error if /models already answered */
+  }
+  if (!res.ok) throw statusMessage(res.status, await errorDetail(res, k));
+  return [];
 }
 
 /** First JSON object in a model reply (handles ```json fences and chatter around it). */

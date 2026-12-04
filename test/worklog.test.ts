@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { scanRoot } from '../src/core/indexer';
+import { applyOnboarding } from '../src/core/onboarding';
 import { Store } from '../src/core/store';
 import { buildWeeklyReportMarkdown, buildWorkLog, projectOfFile } from '../src/core/worklog';
 import { makeTree, tmpDir, WASM } from './helpers';
@@ -131,6 +132,23 @@ describe('worklog', () => {
     const emptyMd = buildWeeklyReportMarkdown(buildWorkLog(store, { range: 'today', now: new Date(2026, 0, 1).getTime() }));
     expect(emptyMd).toContain('暂未记录到新建、修改或收到的文件');
 
+    store.close();
+  });
+
+  it('does not misclassify historical files scanned during multi-root onboarding as received today', async () => {
+    const dirA = tmpDir('suku-onb-wl-a-');
+    const dirB = tmpDir('suku-onb-wl-b-');
+    makeTree(dirA, { '旧项目/照片A.jpg': { content: 'a', mtime: '2026-05-15T10:00:00' } });
+    makeTree(dirB, { '旧项目/照片B.jpg': { content: 'b', mtime: '2026-05-16T10:00:00' } });
+
+    const store = await Store.open(null, WASM);
+    await applyOnboarding(store, [dirA, dirB], 'product', 'off');
+    // Simulate a slow initial scan where rootA had an older added_at > 60s before scan finished.
+    const roots = store.listRoots();
+    expect(roots).toHaveLength(2);
+    const todayLog = buildWorkLog(store, { range: 'today' });
+    expect(todayLog.counts.received).toBe(0);
+    expect(todayLog.totalFiles).toBe(0);
     store.close();
   });
 });

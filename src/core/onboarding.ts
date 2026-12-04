@@ -473,6 +473,9 @@ export async function applyOnboarding(
 
   for (const r of targetRoots) {
     await scanRoot(store, r);
+    // Align root.added_at with the end of its initial scan so historical files in a large/multi-root import
+    // are not misclassified as "received today" in the worklog.
+    store.run('UPDATE roots SET added_at = ? WHERE id = ?', [Date.now(), r.id]);
   }
 
   // Gather indexed files from the target roots and confirm suggested categories in the index only.
