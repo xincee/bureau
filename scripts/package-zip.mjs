@@ -2,8 +2,9 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const ver = pkg.version;
 const unpacked = path.join(root, 'out', 'win-unpacked');
@@ -25,8 +26,18 @@ if (fs.existsSync(lic)) fs.writeFileSync(path.join(stage, folder, 'THIRD-PARTY-L
 const outZip = path.join(root, 'release', `${folder}-win-x64.zip`);
 fs.mkdirSync(path.dirname(outZip), { recursive: true });
 fs.rmSync(outZip, { force: true });
+function findPython() {
+  for (const cmd of process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']) {
+    try {
+      execFileSync(cmd, ['--version'], { stdio: 'ignore' });
+      return cmd;
+    } catch { /* try next */ }
+  }
+  throw new Error('python / python3 not found');
+}
+
 // Python's zipfile marks non-ASCII names as UTF-8 (flag bit 11), which Windows Explorer understands.
-execFileSync('python3', ['-I', '-c', `
+execFileSync(findPython(), ['-I', '-c', `
 import os, sys, zipfile
 src, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:

@@ -311,9 +311,10 @@ export async function runV02({ app, page, check, shot, waitText, lib, runDir }) 
   await page.getByTestId('vault-item').first().waitFor();
   await page.getByTestId('vault-item').first().click();
   await page.getByTestId('vault-copy').click();
-  await page.waitForTimeout(300);
+  await page.getByTestId('vault-countdown').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(150);
   const clip = await app.evaluate(({ clipboard }) => clipboard.readText());
-  check('v0.2 保险箱：生成 20 位密码、复制到剪贴板', genPw.length === 20 && clip === genPw);
+  check('v0.2 保险箱：生成 20 位密码、复制到剪贴板', genPw.length === 20 && clip === genPw, `len=${genPw.length} clipLen=${clip.length}`);
   await shot('v2-18-保险箱-条目');
   await page.waitForTimeout(6000);
   const clip2 = await app.evaluate(({ clipboard }) => clipboard.readText());
@@ -323,18 +324,27 @@ export async function runV02({ app, page, check, shot, waitText, lib, runDir }) 
   check('v0.2 保险箱：标准 KDBX4 文件', kdbx.readUInt32LE(0) === 0x9aa2d903 && kdbx.readUInt32LE(4) === 0xb54bfb67 && kdbx.readUInt16LE(10) === 4);
   // Master / entry passwords never land on disk in clear (data dir: database, logs, backups).
   const leaks = [];
+  let scannedSuku = 0;
   const scan = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) scan(p);
       else if (fs.statSync(p).size < 50e6) {
-        const b = fs.readFileSync(p);
+        let b;
+        try {
+          b = fs.readFileSync(p);
+        } catch (err) {
+          // On Windows, Chromium holds exclusive locks on its own runtime profile/cache files while open.
+          if (err?.code === 'EBUSY' || err?.code === 'EACCES') continue;
+          throw err;
+        }
+        if (e.name === 'suku.db' || path.resolve(p) === path.resolve(vs.file)) scannedSuku++;
         for (const s of [MASTER, genPw]) if (b.includes(Buffer.from(s)) || b.includes(Buffer.from(s, 'utf16le'))) leaks.push(`${e.name}`);
       }
     }
   };
   scan(path.join(runDir, 'data'));
-  check('v0.2 保险箱：主密码和条目密码不以明文出现在任何数据文件里', leaks.length === 0, leaks.join(', '));
+  check('v0.2 保险箱：主密码和条目密码不以明文出现在任何数据文件里', scannedSuku >= 2 && leaks.length === 0, leaks.join(', '));
   await page.getByTestId('vault-lock').click();
   await page.getByTestId('vault-master').waitFor();
   await page.getByTestId('vault-master').fill('wrong-password-1');

@@ -1,8 +1,9 @@
 import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 const nm = path.join(root, 'node_modules');
 fs.rmSync(dist, { recursive: true, force: true });
@@ -77,7 +78,8 @@ for (const f of ['jbig2.wasm', 'openjpeg.wasm', 'qcms_bg.wasm', 'LICENSE_JBIG2',
 // ---- third-party licence notices for everything shipped
 const pkgs = new Set();
 for (const m of metas) {
-  for (const input of Object.keys(m.inputs)) {
+  for (const inputRaw of Object.keys(m.inputs)) {
+    const input = inputRaw.replaceAll('\\', '/');
     // Package directory relative to node_modules (nested copies included).
     const all = [...input.matchAll(/node_modules\/((?:@[^/]+\/)?[^/]+)\//g)];
     if (all.length) {

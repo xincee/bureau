@@ -6,12 +6,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { runMigration, runV02 } from './v02.mjs';
 import { runV04 } from './v04.mjs';
 import { runTheme, runThemeRestart, setThemeAttr, themeShooter } from './theme.mjs';
 
 const require = createRequire(import.meta.url);
-const appDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const runDir = path.join(appDir, 'e2e-tmp', 'run');
 // Screenshots of each version go to their own folder (release/shots = v0.1 and release/shots-v0.2 are kept as they are).
 const shots = path.join(appDir, 'release', process.env.SUKU_SHOTS_DIR || 'shots-v0.4');
@@ -96,11 +97,12 @@ try {
   const thumbs = await page.evaluate(() => window.suku.call('query', { allVersions: true }));
   const okThumbs = thumbs.filter((f) => f.thumb === 'ok').length;
   const hevc = thumbs.find((f) => f.name === 'DJI_0077.MOV');
+  const unplayable = thumbs.find((f) => f.name === 'clip_01.mp4');
   const dji = thumbs.find((f) => f.name === 'DJI_0042.MP4');
   check('缩略图：图片和 H.264 视频已生成', okThumbs >= 12, `${okThumbs} 个`);
   check('视频时长/分辨率由渲染进程读出', dji && Math.round(dji.duration) === 4 && dji.width === 640 && dji.height === 360, dji ? `${dji.duration}s ${dji.width}x${dji.height}` : '');
   check('悬停预览帧条已生成', dji && dji.thumbFrames === 8);
-  check('无法解码的视频（HEVC MOV）显示类型占位', hevc && hevc.thumb !== 'ok', hevc?.thumb);
+  check('无法解码的视频显示类型占位', unplayable && unplayable.thumb !== 'ok' && (process.platform === 'win32' ? !!hevc : hevc && hevc.thumb !== 'ok'), `unplayable=${unplayable?.thumb}, hevc=${hevc?.thumb}`);
   await page.getByTestId('nav-inbox').click();
   await page.waitForTimeout(500);
   await shot('03-收件箱-自动分类建议');

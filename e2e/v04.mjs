@@ -24,11 +24,15 @@ export async function offlineFixture(require, src, dst, base) {
 
 function pythonDocx(file) {
   const code = 'import json,sys,docx\nd=docx.Document(sys.argv[1])\nprint(json.dumps({"p":len(d.paragraphs),"t":len(d.tables),"text":"\\n".join(p.text for p in d.paragraphs),"h":[p.text for p in d.paragraphs if p.style.name.startswith("Heading")]}))';
-  try {
-    return JSON.parse(execFileSync('python3', ['-c', code, file], { encoding: 'utf8' }));
-  } catch (e) {
-    return { error: String(e.message).slice(0, 200) };
+  let lastErr = '';
+  for (const cmd of process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']) {
+    try {
+      return JSON.parse(execFileSync(cmd, ['-c', code, file], { encoding: 'utf8' }));
+    } catch (e) {
+      lastErr = String(e.message).slice(0, 200);
+    }
   }
+  return { error: lastErr || 'python-docx not available' };
 }
 
 export async function runV04({ electron, require, appDir, runDir, check, shotsDir, shooter }) {

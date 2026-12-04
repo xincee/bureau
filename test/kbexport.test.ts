@@ -35,11 +35,12 @@ print(json.dumps({
   "text": "\\n".join(p.text for p in d.paragraphs),
   "cells": [c.text for t in d.tables for r in t.rows for c in r.cells],
 }))`;
-  try {
-    return JSON.parse(execFileSync('python3', ['-c', code, file], { encoding: 'utf8' }));
-  } catch {
-    return null;
+  for (const cmd of process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']) {
+    try {
+      return JSON.parse(execFileSync(cmd, ['-c', code, file], { encoding: 'utf8' }));
+    } catch { /* try next */ }
   }
+  return null;
 }
 
 describe('answer mini-markdown', () => {

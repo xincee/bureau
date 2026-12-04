@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import os from 'node:os';
+import path from 'node:path';
 import { annotateLockedSkips, buildRmScript, describeHolders, FALLBACK_HINT, parseRmOutput, whoLocks } from '../src/core/lockinfo';
 
 const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
@@ -55,7 +57,7 @@ describe('PowerShell script', () => {
 
 describe('whoLocks / annotateLockedSkips', () => {
   it('is a no-op off Windows and never throws', async () => {
-    expect((await whoLocks(['/tmp/a'], { platform: 'linux' })).size).toBe(0);
+    expect((await whoLocks([path.join(os.tmpdir(), 'a')], { platform: 'linux' })).size).toBe(0);
     const failing = await whoLocks(['C:\\a'], { platform: 'win32', run: async () => { throw new Error('powershell missing'); } });
     expect(failing.size).toBe(0);
   });

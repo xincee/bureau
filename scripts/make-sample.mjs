@@ -33,7 +33,8 @@ function write(rel, content, iso = '2026-11-20T10:00:00', root = lib) {
 function text(label) {
   if (!FONT) return '';
   const esc = label.replace(/:/g, '\\:').replace(/'/g, '');
-  return `,drawtext=fontfile='${FONT}':text='${esc}':fontsize=h/9:fontcolor=white:box=1:boxcolor=black@0.45:boxborderw=12:x=(w-text_w)/2:y=h-text_h-h/8`;
+  const font = FONT.replace(/:/g, '\\:');
+  return `,drawtext=fontfile='${font}':text='${esc}':fontsize=h/9:fontcolor=white:box=1:boxcolor=black@0.45:boxborderw=12:x=(w-text_w)/2:y=h-text_h-h/8`;
 }
 function video(rel, { src = 'testsrc2', size = '640x360', dur = 4, label = '', iso, codec = 'libx264', ext } = {}) {
   const p = path.join(lib, ...rel.split('/'));

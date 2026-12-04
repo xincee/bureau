@@ -3,8 +3,9 @@
 // Usage: node scripts/make-kb-sample.mjs <targetDir>   → prints {"dir": "<targetDir>/岗位资料"}
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 const demo = JSON.parse(fs.readFileSync(path.join(here, 'kb-demo.json'), 'utf8'));
 const target = path.resolve(process.argv[2] || 'e2e-tmp/kb-sample');
 const dir = path.join(target, demo.folder);

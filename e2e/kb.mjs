@@ -4,11 +4,12 @@ import { _electron as electron } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { runV04 } from './v04.mjs';
 import { themeShooter } from './theme.mjs';
 
 const require = createRequire(import.meta.url);
-const appDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const runDir = path.join(appDir, 'e2e-tmp', 'run-kb');
 const shots = path.join(appDir, 'release', process.env.SUKU_SHOTS_DIR || 'shots-v0.4');
 fs.rmSync(runDir, { recursive: true, force: true });

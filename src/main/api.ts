@@ -928,7 +928,11 @@ export class Api {
   /** Copy a field to the clipboard and clear it after N seconds if it still holds the secret. */
   async vaultCopy(uuid: string, field: 'Password' | 'UserName' | 'URL' = 'Password') {
     const value = this.vault.reveal(uuid, field);
-    await clipboard.writeText(value);
+    for (let i = 0; i < 4; i++) {
+      await clipboard.writeText(value);
+      if ((await clipboard.readText()) === value) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
     if (field !== 'Password') return 0;
     const secs = Math.max(5, Math.min(300, this.store.getConfig().vaultClipboardSeconds ?? 30));
     if (this.clipTimer) clearTimeout(this.clipTimer);
