@@ -464,8 +464,8 @@
   --cat-other: var(--hz-muted);
   --cat-none: var(--hz-cat-none);
 
-  /* canvas ink sits on pastel notes in every theme */
-  --canvas-ink: #1f2430;
+  /* canvas ink matches the note tint contrast in each hazard theme */
+  --canvas-ink: var(--hz-text);
   --note-yellow: var(--hz-note-yellow);
   --note-green: var(--hz-note-green);
   --note-blue: var(--hz-note-blue);
