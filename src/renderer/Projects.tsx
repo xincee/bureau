@@ -1,8 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, fmtDate, fmtSize, thumbUrl, type AppState, type BoardData, type BoardEdge, type BoardItem, type FileRow, type KbCard, type KbEntry, type KbPrefill, type ProjectRec, type Viewport } from './api';
+import {
+  api, fmtDate, fmtSize, isDerivedCardStale, thumbUrl,
+  type AppState, type BoardData, type BoardEdge, type BoardItem, type BoardItemMeta,
+  type DiscoverySuggestion, type EdgeKind, type FileRow, type KbCard, type KbEntry,
+  type KbPrefill, type ProjectRec, type Viewport,
+} from './api';
 import { CARD_H, CARD_W, frameOf, KB_CARD_H, KB_CARD_W } from '../core/projects';
 import { OWNER_LABEL } from '../core/knowledge';
 import { AiModal } from './Ai';
+import { BoardDiscoverPanel, BoardHarvestModal, BoardPerspectiveDialog } from './BoardAiModals';
 import { canDrop, DRAG_MIME, idsFromDrop, kbIdsFromDrop, setDragIds, setDragKb } from './dnd';
 import { Thumb } from './Grid';
 import { NoteEditor } from './Notes';
@@ -34,7 +40,19 @@ const FRAME_COLORS: Record<string, string> = Object.fromEntries(['gray', 'blue',
 const COLOR_LABEL: Record<string, string> = { yellow: '黄', green: '绿', blue: '蓝', pink: '粉', purple: '紫', gray: '灰' };
 let seq = 0;
 const newId = (p: string) => `${p}${Date.now().toString(36)}${(seq++ % 1296).toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`;
-const clone = (s: Snap): Snap => ({ items: s.items.map((i) => ({ ...i })), edges: s.edges.map((e) => ({ ...e })) });
+const clone = (s: Snap): Snap => ({
+  items: s.items.map((i) => ({
+    ...i,
+    meta: i.meta
+      ? {
+          ...i.meta,
+          points: i.meta.points ? [...i.meta.points] : undefined,
+          sourceItemIds: i.meta.sourceItemIds ? [...i.meta.sourceItemIds] : undefined,
+        }
+      : i.meta,
+  })),
+  edges: s.edges.map((e) => ({ ...e, meta: e.meta ? { ...e.meta } : e.meta })),
+});
 const center = (i: BoardItem) => ({ x: i.x + i.w / 2, y: i.y + i.h / 2 });
 
 /** Point where the segment from the centre of `r` towards `to` leaves the rectangle. */
@@ -47,6 +65,17 @@ function edgePoint(r: BoardItem, to: { x: number; y: number }) {
   const sy = dy ? r.h / 2 / Math.abs(dy) : Infinity;
   const s = Math.min(sx, sy);
   return { x: c.x + dx * s, y: c.y + dy * s };
+}
+
+function synthPath(p1: { x: number; y: number }, p2: { x: number; y: number }) {
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  if (Math.abs(dy) > Math.abs(dx) * 1.35) {
+    const cy = p1.y + dy * 0.55;
+    return `M ${p1.x} ${p1.y} C ${p1.x} ${cy}, ${p2.x} ${cy}, ${p2.x} ${p2.y}`;
+  }
+  const cx = p1.x + dx * 0.55;
+  return `M ${p1.x} ${p1.y} C ${cx} ${p1.y}, ${cx} ${p2.y}, ${p2.x} ${p2.y}`;
 }
 
 function bbox(items: BoardItem[]) {
@@ -158,12 +187,27 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [selEdge, setSelEdge] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>('select');
+  const [edgeMode, setEdgeMode] = useState<EdgeKind>('normal');
+  const [edgeFilter, setEdgeFilter] = useState<'all' | 'relation' | 'synthesis'>('all');
+  const [focusChain, setFocusChain] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [box, setBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [linkDraft, setLinkDraft] = useState<{ from: string; x: number; y: number } | null>(null);
   const [saving, setSaving] = useState<'saved' | 'dirty' | 'saving' | 'error'>('saved');
   const [drawer, setDrawer] = useState(false);
   const [dropHot, setDropHot] = useState(false);
+  const [harvestModal, setHarvestModal] = useState<null | { scopeKind: 'board' | 'frame' | 'selection' }>(null);
+  const [perspModal, setPerspModal] = useState<
+    | null
+    | { kind: 'relation'; fromId: string; toId: string; edgeId?: string; defaultPerspective?: string; force?: boolean; title: string; subtitle: string }
+    | { kind: 'synthesis'; sourceItemIds: string[]; existingCardId?: string; defaultPerspective?: string; force?: boolean; title: string; subtitle: string }
+  >(null);
+  const [perspBusy, setPerspBusy] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [discoverBusy, setDiscoverBusy] = useState(false);
+  const [discoverBusyId, setDiscoverBusyId] = useState<string | null>(null);
+  const [discoverList, setDiscoverList] = useState<DiscoverySuggestion[]>([]);
+  const [pendingResynthId, setPendingResynthId] = useState<string | null>(null);
   const [, force] = useState(0);
   const wrap = useRef<HTMLDivElement>(null);
   const hist = useRef<{ past: Snap[]; future: Snap[] }>({ past: [], future: [] });
@@ -171,6 +215,8 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
   boardRef.current = board;
   const vpRef = useRef(vp);
   vpRef.current = vp;
+  const edgeModeRef = useRef(edgeMode);
+  edgeModeRef.current = edgeMode;
   const saveTimer = useRef<any>(null);
   const savePromise = useRef<Promise<void> | null>(null);
   const space = useRef(false);
@@ -193,6 +239,9 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
   };
   useEffect(() => {
     hist.current = { past: [], future: [] };
+    setDiscoverOpen(false);
+    setDiscoverList([]);
+    setPendingResynthId(null);
     void reload(false);
   }, [projectId]);
   useEffect(() => {
@@ -479,6 +528,122 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
     ];
   };
 
+  const onLinkCompleteRef = useRef<(fromId: string, toId: string) => void>(() => undefined);
+  onLinkCompleteRef.current = (fromId, toId) => {
+    const b = boardRef.current;
+    const fromItem = b.items.find((i) => i.id === fromId);
+    const toItem = b.items.find((i) => i.id === toId);
+    if (!fromItem || !toItem) return;
+    const mode = edgeModeRef.current;
+
+    if (mode === 'normal') {
+      if (!b.edges.some((x) => (x.from === fromId && x.to === toId) || (x.from === toId && x.to === fromId))) {
+        const edge: BoardEdge = { id: newId('e'), from: fromId, to: toId, label: '', arrow: 'end', color: '', kind: 'normal' };
+        commit({ ...b, edges: [...b.edges, edge] });
+        setSelEdge(edge.id);
+        setSel(new Set());
+      }
+      return;
+    }
+
+    if (fromItem.type === 'frame' || toItem.type === 'frame') {
+      toast('分组框不能参与 AI 语义连线，请连接具体卡片', 'info');
+      return;
+    }
+
+    if (mode === 'relation') {
+      const existing = b.edges.find(
+        (x) => (x.kind ?? 'normal') === 'relation' && ((x.from === fromId && x.to === toId) || (x.from === toId && x.to === fromId)),
+      );
+      let edgeId = existing?.id;
+      if (!existing) {
+        const edge: BoardEdge = {
+          id: newId('e'),
+          from: fromId,
+          to: toId,
+          label: '待分析',
+          arrow: 'end',
+          color: '',
+          kind: 'relation',
+          meta: { relationType: '' },
+        };
+        edgeId = edge.id;
+        commit({ ...b, edges: [...b.edges, edge] });
+      }
+      setSelEdge(edgeId ?? null);
+      setSel(new Set());
+      setPerspModal({
+        kind: 'relation',
+        fromId,
+        toId,
+        edgeId,
+        title: '青蓝·两两关联分析',
+        subtitle: `分析「${itemSummaryName(fromItem)}」与「${itemSummaryName(toItem)}」的关系，生成关联分析卡`,
+      });
+      return;
+    }
+
+    // mode === 'synthesis'
+    const toIsSyn = toItem.meta?.derivedKind === 'synthesis';
+    const fromIsSyn = fromItem.meta?.derivedKind === 'synthesis';
+    if (toIsSyn || fromIsSyn) {
+      const hub = toIsSyn ? toItem : fromItem;
+      const src = toIsSyn ? fromItem : toItem;
+      const curSources = hub.meta?.sourceItemIds ?? [];
+      const nextSources = curSources.includes(src.id) ? curSources : [...curSources, src.id];
+      const hasEdge = b.edges.some((x) => x.kind === 'synthesis' && x.from === src.id && x.to === hub.id);
+      const nextEdge: BoardEdge | null = hasEdge
+        ? null
+        : {
+            id: newId('s'),
+            from: src.id,
+            to: hub.id,
+            label: '',
+            arrow: 'end',
+            color: '',
+            kind: 'synthesis',
+            meta: {
+              groupId: hub.meta?.groupId,
+              cardId: hub.id,
+              perspective: hub.meta?.perspective,
+            },
+          };
+      const nextItems = b.items.map((it) =>
+        it.id === hub.id ? { ...it, meta: { ...(it.meta ?? {}), sourceItemIds: nextSources } } : it,
+      );
+      const nextEdges = nextEdge ? [...b.edges, nextEdge] : b.edges;
+      commit({ items: nextItems, edges: nextEdges });
+      setSel(new Set([hub.id]));
+      setSelEdge(null);
+      setPendingResynthId(hub.id);
+      toast('已追加到综合洞察卡，点击卡片上的「重新综合」即可更新洞察', 'ok');
+      return;
+    }
+
+    // Neither card is a synthesis card yet: create a golden synthesis edge (and trigger synthesis if one is a derived card).
+    if (!b.edges.some((x) => x.kind === 'synthesis' && ((x.from === fromId && x.to === toId) || (x.from === toId && x.to === fromId)))) {
+      const edge: BoardEdge = { id: newId('s'), from: fromId, to: toId, label: '', arrow: 'end', color: '', kind: 'synthesis' };
+      commit({ ...b, edges: [...b.edges, edge] });
+      setSelEdge(edge.id);
+    }
+    if (fromItem.meta?.derivedKind || toItem.meta?.derivedKind) {
+      setPerspModal({
+        kind: 'synthesis',
+        sourceItemIds: [fromId, toId],
+        title: '金橙·多点综合洞察',
+        subtitle: '将选中的分析结果与其他卡片综合提炼为高阶洞察卡',
+      });
+    } else {
+      toast('已画出金橙综合线；多选 3 张以上卡片点「金橙多点综合（生卡）」，或连向已有综合洞察卡', 'info');
+    }
+  };
+
+  function itemSummaryName(it: BoardItem): string {
+    if (it.type === 'file') return files.get(it.fileId ?? -1)?.name ?? (it.fileName || '文件卡');
+    if (it.type === 'knowledge') return kbCards.get(it.kbId ?? -1)?.question ?? (it.text || '知识卡');
+    return (it.text.split('\n')[0] || (it.meta?.derivedKind === 'synthesis' ? '综合洞察卡' : it.meta?.derivedKind === 'relation' ? '关联分析卡' : '便签')).slice(0, 22);
+  }
+
   // ---------------------------------------------------------------- pointer interactions
   type Drag =
     | { t: 'pan'; sx: number; sy: number; vx: number; vy: number }
@@ -609,15 +774,7 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
       if (d.t === 'link') {
         setLinkDraft(null);
         const target = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest('[data-item]')?.getAttribute('data-item');
-        if (target && target !== d.from) {
-          const b = boardRef.current;
-          if (!b.edges.some((x) => (x.from === d.from && x.to === target) || (x.from === target && x.to === d.from))) {
-            const edge: BoardEdge = { id: newId('e'), from: d.from, to: target, label: '', arrow: 'end', color: '' };
-            commit({ ...b, edges: [...b.edges, edge] });
-            setSelEdge(edge.id);
-            setSel(new Set());
-          }
-        }
+        if (target && target !== d.from) onLinkCompleteRef.current(d.from, target);
         setTool('select');
       }
     };
@@ -696,11 +853,294 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
   // ---------------------------------------------------------------- render
   const items = board.items;
   const byId = new Map(items.map((i) => [i.id, i]));
+  const framesList = useMemo(() => items.filter((i) => i.type === 'frame'), [items]);
   const ordered = [...items].sort((a, b) => (a.type === 'frame' ? 0 : 1) - (b.type === 'frame' ? 0 : 1) || a.z - b.z);
   const selItems = items.filter((i) => sel.has(i.id));
+  const selNonFrame = selItems.filter((i) => i.type !== 'frame');
   const edge = board.edges.find((e) => e.id === selEdge) ?? null;
   const single = selItems.length === 1 ? selItems[0] : null;
   const counts = useMemo(() => ({ files: items.filter((i) => i.type === 'file').length, dangling: items.filter((i) => i.type === 'file' && (i.fileId === null || !files.has(i.fileId))).length, kb: items.filter((i) => i.type === 'knowledge').length }), [items, files]);
+
+  const canPairAnalyze = selNonFrame.length === 2;
+  const canMultiSynthesis = selNonFrame.length >= 3 || (selNonFrame.length >= 2 && selNonFrame.some((i) => !!i.meta?.derivedKind));
+
+  const kbSnapshotList = useMemo(() => [...kbCards.values()], [kbCards]);
+  const fileSnapshotList = useMemo(() => [...files.values()], [files]);
+  const staleById = useMemo(() => {
+    const map = new Map<string, boolean>();
+    const snap = { items, files: fileSnapshotList, kb: kbSnapshotList };
+    for (const it of items) {
+      if (it.meta?.derivedKind) map.set(it.id, isDerivedCardStale(snap, it));
+    }
+    return map;
+  }, [items, fileSnapshotList, kbSnapshotList]);
+
+  const focusActiveIds = useMemo(() => {
+    if (!focusChain || (!sel.size && !selEdge)) return null;
+    const active = new Set<string>(sel);
+    if (selEdge) {
+      const se = board.edges.find((e) => e.id === selEdge);
+      if (se) {
+        active.add(se.from);
+        active.add(se.to);
+      }
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const e of board.edges) {
+        if (active.has(e.from) && !active.has(e.to)) {
+          active.add(e.to);
+          changed = true;
+        }
+        if (active.has(e.to) && !active.has(e.from)) {
+          active.add(e.from);
+          changed = true;
+        }
+      }
+      for (const it of items) {
+        const srcs = it.meta?.sourceItemIds ?? [];
+        if (!srcs.length) continue;
+        if (active.has(it.id)) {
+          for (const sid of srcs) {
+            if (!active.has(sid)) {
+              active.add(sid);
+              changed = true;
+            }
+          }
+        } else if (srcs.some((sid) => active.has(sid))) {
+          active.add(it.id);
+          changed = true;
+        }
+      }
+    }
+    return active;
+  }, [focusChain, sel, selEdge, board.edges, items]);
+
+  const isItemDimmed = (it: BoardItem) => {
+    if (!focusActiveIds) return false;
+    if (focusActiveIds.has(it.id)) return false;
+    if (it.type === 'frame') {
+      return !items.some((x) => x.type !== 'frame' && focusActiveIds.has(x.id) && frameOf(x, framesList)?.id === it.id);
+    }
+    return true;
+  };
+
+  const visibleEdges = useMemo(
+    () => board.edges.filter((e) => edgeFilter === 'all' || (e.kind ?? 'normal') === edgeFilter),
+    [board.edges, edgeFilter],
+  );
+
+  // ---------------------------------------------------------------- AI actions (relation / synthesis / discover / harvest / promote)
+  const toggleDerivedMeta = async (it: BoardItem, patch: Partial<BoardItemMeta>) => {
+    const nextMeta: BoardItemMeta = { ...(it.meta ?? {}), ...patch };
+    const nextBoard = {
+      ...boardRef.current,
+      items: boardRef.current.items.map((x) => (x.id === it.id ? { ...x, meta: nextMeta } : x)),
+    };
+    boardRef.current = nextBoard;
+    setBoard(nextBoard);
+    if (saveTimer.current) {
+      await flush();
+    } else {
+      await attempt(() => api.boardUpdateItemMeta(projectId, it.id, patch));
+    }
+  };
+
+  const openPairDialog = (a: BoardItem, b: BoardItem, edgeId?: string, force = false, defaultPerspective?: string) => {
+    setPerspModal({
+      kind: 'relation',
+      fromId: a.id,
+      toId: b.id,
+      edgeId,
+      force,
+      defaultPerspective,
+      title: force ? '重算关联分析卡' : '青蓝·两两关联分析',
+      subtitle: `分析「${itemSummaryName(a)}」与「${itemSummaryName(b)}」之间的业务关联并生成分析卡`,
+    });
+  };
+
+  const openSynthesisDialog = (cards: BoardItem[], existingCardId?: string, force = false, defaultPerspective?: string) => {
+    setPerspModal({
+      kind: 'synthesis',
+      sourceItemIds: cards.map((c) => c.id),
+      existingCardId,
+      force,
+      defaultPerspective,
+      title: existingCardId ? '重算综合洞察卡' : '金橙·多点综合洞察',
+      subtitle: `跨 ${cards.length} 张卡片提炼共性规律、信息盲区与可执行延伸建议`,
+    });
+  };
+
+  const recomputeDerivedCard = (it: BoardItem) => {
+    if (it.meta?.locked) {
+      toast('卡片已锁定，请先点击「已锁定」解锁后再重算', 'info');
+      return;
+    }
+    const srcs = (it.meta?.sourceItemIds ?? []).map((id) => boardRef.current.items.find((x) => x.id === id)).filter((x): x is BoardItem => !!x);
+    if (it.meta?.derivedKind === 'relation') {
+      if (srcs.length < 2) {
+        toast('原始卡片已不在画布上，无法重算', 'info');
+        return;
+      }
+      const linkedEdge = boardRef.current.edges.find(
+        (e) => (e.kind ?? 'normal') === 'relation' && (e.meta?.cardId === it.id || ((e.from === srcs[0].id && e.to === srcs[1].id) || (e.from === srcs[1].id && e.to === srcs[0].id))),
+      );
+      openPairDialog(srcs[0], srcs[1], linkedEdge?.id, true, it.meta.perspective);
+      return;
+    }
+    if (it.meta?.derivedKind === 'synthesis') {
+      if (srcs.length < 2) {
+        toast('综合来源卡片不足 2 张，无法重算', 'info');
+        return;
+      }
+      openSynthesisDialog(srcs, it.id, true, it.meta.perspective);
+    }
+  };
+
+  const submitPerspective = async (perspective: string, customPrompt: string) => {
+    if (!perspModal) return;
+    await flush();
+    setPerspBusy(true);
+    if (perspModal.kind === 'relation') {
+      const res = await attempt(() =>
+        api.boardAnalyzeRelation(projectId, perspModal.fromId, perspModal.toId, {
+          edgeId: perspModal.edgeId,
+          perspective,
+          customPrompt: customPrompt || undefined,
+          force: perspModal.force,
+        }),
+      );
+      setPerspBusy(false);
+      if (res) {
+        setPerspModal(null);
+        if (res.locked) toast('关联分析卡已锁定，未覆盖原内容', 'info');
+        else toast(`已生成关联分析卡（${res.result.relationType}）`, 'ok');
+        await reload(true);
+        setSel(new Set([res.card.id]));
+        setSelEdge(null);
+        onChanged();
+      }
+      return;
+    }
+
+    const res = await attempt(() =>
+      api.boardAnalyzeSynthesis(projectId, perspModal.sourceItemIds, {
+        existingCardId: perspModal.existingCardId,
+        perspective,
+        customPrompt: customPrompt || undefined,
+        force: perspModal.force,
+      }),
+    );
+    setPerspBusy(false);
+    if (res) {
+      setPerspModal(null);
+      setPendingResynthId(null);
+      if (res.locked) toast('综合洞察卡已锁定，未覆盖原内容', 'info');
+      else toast(`已生成综合洞察卡（综合 ${res.result.sourceItemIds.length} 张卡）`, 'ok');
+      await reload(true);
+      setSel(new Set([res.card.id]));
+      setSelEdge(null);
+      onChanged();
+    }
+  };
+
+  const promoteDerivedCard = async (it: BoardItem) => {
+    if (!kb) return;
+    await flush();
+    const pre = await attempt(() => api.boardPromoteCardPrefill(projectId, it.id));
+    if (!pre) return;
+    if (!pre.itemIds.length && pre.existing.length) {
+      kb.open(pre.existing[0].entryId);
+      return;
+    }
+    kb.create(
+      {
+        question: pre.question,
+        answer: pre.answer,
+        type: pre.type,
+        sources: pre.sources,
+        from: it.meta?.derivedKind === 'relation' ? '关联分析卡升格' : '综合洞察卡升格',
+      },
+      (e) => {
+        const b = boardRef.current;
+        commit({ ...b, items: b.items.map((i) => (i.id === it.id ? { ...i, kbId: e.id } : i)) });
+        setKbCards((m) =>
+          new Map(m).set(e.id, {
+            id: e.id,
+            question: e.question,
+            excerpt: '',
+            type: e.type,
+            owner: e.owner,
+            stale: e.stale,
+            missing: e.missing,
+            draft: e.status === 'draft',
+          }),
+        );
+        toast('已升格进知识库，已自动带上溯源出处', 'ok');
+        void flush().then(() => reload());
+      },
+    );
+  };
+
+  const runDiscover = async () => {
+    await flush();
+    setDiscoverBusy(true);
+    const list = await attempt(() => api.boardDiscoverConnections(projectId));
+    setDiscoverBusy(false);
+    if (list) setDiscoverList(list);
+  };
+
+  const openDiscover = () => {
+    setDiscoverOpen(true);
+    setDrawer(false);
+    setKbDrawer(false);
+    void runDiscover();
+  };
+
+  const acceptSuggestion = async (s: DiscoverySuggestion) => {
+    await flush();
+    setDiscoverBusyId(s.id);
+    if (s.kind === 'relation') {
+      const res = await attempt(() =>
+        api.boardAnalyzeRelation(projectId, s.sourceItemIds[0], s.sourceItemIds[1], { perspective: s.perspective }),
+      );
+      setDiscoverBusyId(null);
+      if (res) {
+        setDiscoverList((prev) => prev.filter((x) => x.id !== s.id));
+        await reload(true);
+        setSel(new Set([res.card.id]));
+        setSelEdge(null);
+        onChanged();
+        toast(`已采纳关联建议并生成「${res.result.relationType}」分析卡`, 'ok');
+      }
+      return;
+    }
+    const res = await attempt(() =>
+      api.boardAnalyzeSynthesis(projectId, s.sourceItemIds, { perspective: s.perspective }),
+    );
+    setDiscoverBusyId(null);
+    if (res) {
+      setDiscoverList((prev) => prev.filter((x) => x.id !== s.id));
+      await reload(true);
+      setSel(new Set([res.card.id]));
+      setSelEdge(null);
+      onChanged();
+      toast('已采纳综合建议并生成综合洞察卡', 'ok');
+    }
+  };
+
+  const dismissSuggestion = (id: string) => {
+    setDiscoverList((prev) => prev.filter((x) => x.id !== id));
+  };
+
+  const focusSuggestion = (s: DiscoverySuggestion) => {
+    const targets = boardRef.current.items.filter((i) => s.sourceItemIds.includes(i.id));
+    if (!targets.length) return;
+    setSel(new Set(targets.map((t) => t.id)));
+    setSelEdge(null);
+    centerOn(targets[0]);
+  };
 
   const fileMenu = (e: React.MouseEvent, it: BoardItem) => {
     const f = it.fileId !== null ? files.get(it.fileId) : undefined;
@@ -720,6 +1160,29 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
         {([['select', 'pointer', '选择（V）'], ['hand', 'hand', '拖动画面（H，或按住空格）'], ['note', 'note', '便签（N）'], ['text', 'text', '文字（T）'], ['frame', 'frame', '框 / 分组（F）'], ['link', 'link', '连线（L）：从一张卡片拖到另一张']] as [Tool, string, string][]).map(([t, icon, title]) => (
           <button key={t} className={`pb-tool ${tool === t ? 'on' : ''}`} title={title} onClick={() => setTool(t)} data-testid={`tool-${t}`}><Icon name={icon} size={16} /></button>
         ))}
+        <div className="pb-edge-modes" title="选择连线模式后再拖卡片连线">
+          <button
+            className={`pb-mode-pill ${edgeMode === 'normal' ? 'on' : ''}`}
+            onClick={() => setEdgeMode('normal')}
+            data-testid="edge-mode-normal"
+          >
+            普通连线
+          </button>
+          <button
+            className={`pb-mode-pill is-relation ${edgeMode === 'relation' ? 'on' : ''}`}
+            onClick={() => { setEdgeMode('relation'); setTool('link'); }}
+            data-testid="edge-mode-relation"
+          >
+            青蓝·两两关联
+          </button>
+          <button
+            className={`pb-mode-pill is-synthesis ${edgeMode === 'synthesis' ? 'on' : ''}`}
+            onClick={() => { setEdgeMode('synthesis'); setTool('link'); }}
+            data-testid="edge-mode-synthesis"
+          >
+            金橙·多点综合
+          </button>
+        </div>
         <span className="pb-sep" />
         <button className="pb-tool" title="撤销（Ctrl+Z）" onClick={undo} data-testid="board-undo"><Icon name="undoArrow" size={16} /></button>
         <button className="pb-tool" title="重做（Ctrl+Y）" onClick={redo} data-testid="board-redo"><Icon name="redo" size={16} /></button>
@@ -729,8 +1192,29 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
         <button className="pb-tool" title="放大" onClick={() => zoomAt(1.2)}><Icon name="zoomIn" size={16} /></button>
         <button className="pb-tool" title="适应画面（0）" onClick={() => fit()} data-testid="board-fit"><Icon name="fit" size={16} /></button>
         <span className="pb-sep" />
-        <button className={`btn btn-sm ${drawer ? 'btn-on' : ''}`} onClick={() => { setDrawer(!drawer); setKbDrawer(false); }} data-testid="board-add-files"><Icon name="plus" size={14} /> 添加文件</button>
-        {kb && <button className={`btn btn-sm ${kbDrawer ? 'btn-on' : ''}`} onClick={() => { setKbDrawer(!kbDrawer); setDrawer(false); }} data-testid="board-add-kb" title="把知识库里的条目放到画布上"><Icon name="book" size={14} /> 添加知识</button>}
+        <button className={`btn btn-sm ${drawer ? 'btn-on' : ''}`} onClick={() => { setDrawer(!drawer); setKbDrawer(false); setDiscoverOpen(false); }} data-testid="board-add-files"><Icon name="plus" size={14} /> 添加文件</button>
+        {kb && <button className={`btn btn-sm ${kbDrawer ? 'btn-on' : ''}`} onClick={() => { setKbDrawer(!kbDrawer); setDrawer(false); setDiscoverOpen(false); }} data-testid="board-add-kb" title="把知识库里的条目放到画布上"><Icon name="book" size={14} /> 添加知识</button>}
+        <span className="pb-sep" />
+        <button className="btn btn-sm" onClick={() => setHarvestModal({ scopeKind: 'board' })} data-testid="board-harvest-open" title="从看板自动梳理提炼知识条目并检查重复与冲突">
+          <Icon name="book" size={14} /> 摘取知识整合
+        </button>
+        <button className={`btn btn-sm ${discoverOpen ? 'btn-on' : ''}`} onClick={() => (discoverOpen ? setDiscoverOpen(false) : openDiscover())} data-testid="board-discover-open" title="让 AI 在画布卡片中发现未连线的潜在关联与综合簇">
+          <Icon name="ai" size={14} /> 发现隐藏关联
+        </button>
+        <span className="pb-sep" />
+        <div className="pb-edge-filters">
+          <button className={`pb-filter-pill ${edgeFilter === 'all' ? 'on' : ''}`} onClick={() => setEdgeFilter('all')} data-testid="edge-filter-all">全部连线</button>
+          <button className={`pb-filter-pill is-relation ${edgeFilter === 'relation' ? 'on' : ''}`} onClick={() => setEdgeFilter('relation')} data-testid="edge-filter-relation">仅关联线</button>
+          <button className={`pb-filter-pill is-synthesis ${edgeFilter === 'synthesis' ? 'on' : ''}`} onClick={() => setEdgeFilter('synthesis')} data-testid="edge-filter-synthesis">仅综合线</button>
+        </div>
+        <button
+          className={`btn btn-sm ${focusChain ? 'btn-on' : ''}`}
+          onClick={() => setFocusChain(!focusChain)}
+          data-testid="board-focus-chain"
+          title="开启后，选中任意卡片或连线只高亮其上下游链路，其余虚化"
+        >
+          <Icon name="eye" size={14} /> 链路聚焦
+        </button>
         <span className="spacer" />
         <span className="muted small" data-testid="board-status">
           {counts.files - counts.dangling} 个文件{counts.dangling ? <span className="warn-text"> · 另有 {counts.dangling} 张卡片的文件已不在素库</span> : null}{counts.kb ? ` · ${counts.kb} 张知识卡` : ''} · {board.edges.length} 条连线 ·{' '}
@@ -738,51 +1222,9 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
         </span>
       </div>
 
-      {(selItems.length > 0 || edge) && (
-        <div className="pb-selbar" data-testid="board-selbar">
-          {selItems.length > 0 && <b>已选 {selItems.length}</b>}
-          {selItems.length >= 2 && (
-            <>
-              <button className="pb-tool" title="左对齐" onClick={() => align('left')} data-testid="align-left"><Icon name="alignLeft" size={15} /></button>
-              <button className="pb-tool" title="顶端对齐" onClick={() => align('top')} data-testid="align-top"><Icon name="alignTop" size={15} /></button>
-              <button className="pb-tool" title="水平居中" onClick={() => align('cx')}><Icon name="alignCx" size={15} /></button>
-              <button className="pb-tool" title="垂直居中" onClick={() => align('cy')}><Icon name="alignCy" size={15} /></button>
-              {selItems.length >= 3 && <button className="pb-tool" title="水平等距" onClick={() => align('dh')}><Icon name="distH" size={15} /></button>}
-              {selItems.length >= 3 && <button className="pb-tool" title="垂直等距" onClick={() => align('dv')}><Icon name="distV" size={15} /></button>}
-            </>
-          )}
-          {selItems.some((i) => i.type !== 'frame') && <button className="btn btn-xs" onClick={group} data-testid="board-group"><Icon name="frame" size={13} /> 成组</button>}
-          {kb && selItems.some((i) => i.type !== 'frame' && i.type !== 'knowledge' && !linked(i)) && (
-            <button className="btn btn-xs" onClick={() => void toKnowledge(selItems.map((i) => i.id))} data-testid="board-to-kb" title="用选中的卡片新建一条知识：文字进问题和回答，文件卡片成为出处"><Icon name="book" size={13} /> 加入知识库</button>
-          )}
-          {kb && selItems.some((i) => linked(i)) && !selItems.some((i) => i.type !== 'frame' && i.type !== 'knowledge' && !linked(i)) && (
-            <button className="btn btn-xs" onClick={() => kb.open(selItems.map(linked).find((c) => c)!.id)} data-testid="board-open-kb"><Icon name="book" size={13} /> 打开已有知识</button>
-          )}
-          {selItems.some((i) => i.type === 'note' || i.type === 'frame') && (
-            <span className="pb-colors">
-              {Object.keys(selItems.some((i) => i.type === 'note') ? COLOR_LABEL : FRAME_COLORS).map((c) => (
-                <button key={c} className="pb-color" title={COLOR_LABEL[c] ?? c} style={{ background: NOTE_COLORS[c] ?? FRAME_COLORS[c] }} onClick={() => setColor(c)} />
-              ))}
-            </span>
-          )}
-          {edge && (
-            <>
-              <b>连线</b>
-              <select className="input input-xs" value={edge.arrow} onChange={(e) => commit({ ...board, edges: board.edges.map((x) => (x.id === edge.id ? { ...x, arrow: e.target.value as BoardEdge['arrow'] } : x)) })} data-testid="edge-arrow">
-                <option value="end">单向箭头 →</option>
-                <option value="both">双向 ↔</option>
-                <option value="none">无箭头 —</option>
-              </select>
-              <button className="btn btn-xs" data-testid="edge-label" onClick={async () => { const l = await promptDialog('连线上的文字', '例如：依据、改版、发给客户', edge.label); if (l !== null) commit({ ...boardRef.current, edges: boardRef.current.edges.map((x) => (x.id === edge.id ? { ...x, label: l } : x)) }); }}>标注文字</button>
-            </>
-          )}
-          <button className="btn btn-xs" onClick={deleteSel} data-testid="board-delete"><Icon name="x" size={13} /> {edge && !selItems.length ? '删除连线' : '从画布移除'}</button>
-        </div>
-      )}
-
       <div
         ref={wrap}
-        className={`pb-canvas tool-${tool} ${dropHot ? 'drop-hot' : ''}`}
+        className={`pb-canvas tool-${tool} edge-mode-${edgeMode} ${dropHot ? 'drop-hot' : ''}`}
         onMouseDown={onBgDown}
         onDragOver={(e) => {
           if (!canDrop(e)) return;
@@ -807,39 +1249,201 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
         }}
         data-testid="board-canvas"
       >
+        {(selItems.length > 0 || edge) && (
+          <div className="pb-selbar" onMouseDown={(e) => e.stopPropagation()} data-testid="board-selbar">
+            {selItems.length > 0 && <b>已选 {selItems.length}</b>}
+            {selItems.length >= 2 && (
+              <>
+                <button className="pb-tool" title="左对齐" onClick={() => align('left')} data-testid="align-left"><Icon name="alignLeft" size={15} /></button>
+                <button className="pb-tool" title="顶端对齐" onClick={() => align('top')} data-testid="align-top"><Icon name="alignTop" size={15} /></button>
+                <button className="pb-tool" title="水平居中" onClick={() => align('cx')}><Icon name="alignCx" size={15} /></button>
+                <button className="pb-tool" title="垂直居中" onClick={() => align('cy')}><Icon name="alignCy" size={15} /></button>
+                {selItems.length >= 3 && <button className="pb-tool" title="水平等距" onClick={() => align('dh')}><Icon name="distH" size={15} /></button>}
+                {selItems.length >= 3 && <button className="pb-tool" title="垂直等距" onClick={() => align('dv')}><Icon name="distV" size={15} /></button>}
+              </>
+            )}
+            {canPairAnalyze && (
+              <button
+                className="btn btn-xs v5-btn-relation"
+                onClick={() => openPairDialog(selNonFrame[0], selNonFrame[1])}
+                data-testid="board-pair-analyze"
+              >
+                <Icon name="ai" size={13} /> 青蓝关联分析（生卡）
+              </button>
+            )}
+            {canMultiSynthesis && (
+              <button
+                className="btn btn-xs v5-btn-synthesis"
+                onClick={() => openSynthesisDialog(selNonFrame)}
+                data-testid="board-multi-synthesis"
+              >
+                <Icon name="ai" size={13} /> 金橙多点综合（生卡）
+              </button>
+            )}
+            {selNonFrame.length >= 1 && (
+              <button
+                className="btn btn-xs"
+                onClick={() => setHarvestModal({ scopeKind: 'selection' })}
+                data-testid="board-harvest-selection"
+              >
+                <Icon name="book" size={13} /> 摘取所选入知识库
+              </button>
+            )}
+            {selItems.some((i) => i.type !== 'frame') && <button className="btn btn-xs" onClick={group} data-testid="board-group"><Icon name="frame" size={13} /> 成组</button>}
+            {kb && selItems.some((i) => i.type !== 'frame' && i.type !== 'knowledge' && !linked(i)) && (
+              <button className="btn btn-xs" onClick={() => void toKnowledge(selItems.map((i) => i.id))} data-testid="board-to-kb" title="用选中的卡片新建一条知识：文字进问题和回答，文件卡片成为出处"><Icon name="book" size={13} /> 加入知识库</button>
+            )}
+            {kb && selItems.some((i) => linked(i)) && !selItems.some((i) => i.type !== 'frame' && i.type !== 'knowledge' && !linked(i)) && (
+              <button className="btn btn-xs" onClick={() => kb.open(selItems.map(linked).find((c) => c)!.id)} data-testid="board-open-kb"><Icon name="book" size={13} /> 打开已有知识</button>
+            )}
+            {selItems.some((i) => (i.type === 'note' && !i.meta?.derivedKind) || i.type === 'frame') && (
+              <span className="pb-colors">
+                {Object.keys(selItems.some((i) => i.type === 'note' && !i.meta?.derivedKind) ? COLOR_LABEL : FRAME_COLORS).map((c) => (
+                  <button key={c} className="pb-color" title={COLOR_LABEL[c] ?? c} style={{ background: NOTE_COLORS[c] ?? FRAME_COLORS[c] }} onClick={() => setColor(c)} />
+                ))}
+              </span>
+            )}
+            {edge && (
+              <>
+                <b>{edge.kind === 'relation' ? '青蓝关联线' : edge.kind === 'synthesis' ? '金橙综合线' : '连线'}</b>
+                {(() => {
+                  const ea = byId.get(edge.from);
+                  const eb = byId.get(edge.to);
+                  if (!ea || !eb || ea.type === 'frame' || eb.type === 'frame' || edge.kind === 'synthesis') return null;
+                  return (
+                    <button
+                      className="btn btn-xs v5-btn-relation"
+                      data-testid="edge-analyze-relation"
+                      onClick={() => openPairDialog(ea, eb, edge.id, !!edge.meta?.cardId, edge.meta?.perspective)}
+                    >
+                      <Icon name="ai" size={13} /> {edge.meta?.cardId ? '重算关联' : 'AI 分析关联'}
+                    </button>
+                  );
+                })()}
+                <select className="input input-xs" value={edge.arrow} onChange={(e) => commit({ ...board, edges: board.edges.map((x) => (x.id === edge.id ? { ...x, arrow: e.target.value as BoardEdge['arrow'] } : x)) })} data-testid="edge-arrow">
+                  <option value="end">单向箭头 →</option>
+                  <option value="both">双向 ↔</option>
+                  <option value="none">无箭头 —</option>
+                </select>
+                <button className="btn btn-xs" data-testid="edge-label" onClick={async () => { const l = await promptDialog('连线上的文字', '例如：依据、改版、发给客户', edge.label); if (l !== null) commit({ ...boardRef.current, edges: boardRef.current.edges.map((x) => (x.id === edge.id ? { ...x, label: l } : x)) }); }}>标注文字</button>
+              </>
+            )}
+            <button className="btn btn-xs" onClick={deleteSel} data-testid="board-delete"><Icon name="x" size={13} /> {edge && !selItems.length ? '删除连线' : '从画布移除'}</button>
+          </div>
+        )}
+
         <div className="pb-world" style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})` }}>
           <svg className="pb-edges" width="1" height="1" overflow="visible">
             <defs>
               <marker id="pb-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style={{ fill: 'var(--pb-arrow)' }} /></marker>
               <marker id="pb-arrow-sel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style={{ fill: 'var(--pb-arrow-on)' }} /></marker>
+              <marker id="pb-arrow-relation" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style={{ fill: 'var(--edge-relation)' }} /></marker>
+              <marker id="pb-arrow-synthesis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style={{ fill: 'var(--edge-synthesis)' }} /></marker>
             </defs>
-            {board.edges.map((e) => {
+            {visibleEdges.map((e) => {
               const a = byId.get(e.from);
               const b = byId.get(e.to);
               if (!a || !b) return null;
+              const kind: EdgeKind = e.kind ?? 'normal';
               const p1 = edgePoint(a, center(b));
               const p2 = edgePoint(b, center(a));
               const on = e.id === selEdge;
-              const mk = `url(#${on ? 'pb-arrow-sel' : 'pb-arrow'})`;
+              const dimmed = !!focusActiveIds && !(focusActiveIds.has(e.from) && focusActiveIds.has(e.to)) && !on;
+              const mk = on
+                ? 'url(#pb-arrow-sel)'
+                : kind === 'relation'
+                  ? 'url(#pb-arrow-relation)'
+                  : kind === 'synthesis'
+                    ? 'url(#pb-arrow-synthesis)'
+                    : 'url(#pb-arrow)';
               const mx = (p1.x + p2.x) / 2;
               const my = (p1.y + p2.y) / 2;
+              const dPath = kind === 'synthesis' ? synthPath(p1, p2) : null;
+              const showInlineAnalyze = kind === 'relation' && !e.meta?.cardId && a.type !== 'frame' && b.type !== 'frame';
               return (
-                <g key={e.id} className={`pb-edge ${on ? 'on' : ''}`} data-testid="board-edge" onMouseDown={(ev) => { ev.stopPropagation(); setSelEdge(e.id); setSel(new Set()); }}
-                  onDoubleClick={async () => { const l = await promptDialog('连线上的文字', '例如：依据、改版、发给客户', e.label); if (l !== null) commit({ ...boardRef.current, edges: boardRef.current.edges.map((x) => (x.id === e.id ? { ...x, label: l } : x)) }); }}>
-                  <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} className="pb-edge-hit" />
-                  <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} className="pb-edge-line" markerEnd={e.arrow !== 'none' ? mk : undefined} markerStart={e.arrow === 'both' ? mk : undefined} />
-                  {e.label && (
-                    <foreignObject x={mx - 80} y={my - 12} width="160" height="24" style={{ overflow: 'visible' }}>
-                      <div className="pb-edge-label" data-testid="edge-label-text">{e.label}</div>
+                <g
+                  key={e.id}
+                  className={`pb-edge kind-${kind} ${on ? 'on' : ''} ${dimmed ? 'dimmed' : ''}`}
+                  data-testid="board-edge"
+                  data-edge-kind={kind}
+                  onMouseDown={(ev) => { ev.stopPropagation(); setSelEdge(e.id); setSel(new Set()); }}
+                  onDoubleClick={async () => { const l = await promptDialog('连线上的文字', '例如：依据、改版、发给客户', e.label); if (l !== null) commit({ ...boardRef.current, edges: boardRef.current.edges.map((x) => (x.id === e.id ? { ...x, label: l } : x)) }); }}
+                >
+                  {dPath ? (
+                    <>
+                      <path d={dPath} className="pb-edge-hit" fill="none" />
+                      <path d={dPath} className="pb-edge-line" markerEnd={e.arrow !== 'none' ? mk : undefined} markerStart={e.arrow === 'both' ? mk : undefined} />
+                    </>
+                  ) : (
+                    <>
+                      <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} className="pb-edge-hit" />
+                      <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} className="pb-edge-line" markerEnd={e.arrow !== 'none' ? mk : undefined} markerStart={e.arrow === 'both' ? mk : undefined} />
+                    </>
+                  )}
+                  {(e.label || showInlineAnalyze) && (
+                    <foreignObject x={mx - 90} y={my - 14} width="180" height="28" style={{ overflow: 'visible' }}>
+                      <div className={`pb-edge-label ${kind !== 'normal' ? `is-${kind}` : ''}`} data-testid="edge-label-text">
+                        {e.label && <span>{e.label}</span>}
+                        {showInlineAnalyze && (
+                          <button
+                            className="pb-edge-ai-btn"
+                            data-testid="edge-inline-analyze"
+                            onMouseDown={(ev) => ev.stopPropagation()}
+                            onClick={(ev) => { ev.stopPropagation(); openPairDialog(a, b, e.id); }}
+                          >
+                            AI 分析关联
+                          </button>
+                        )}
+                      </div>
                     </foreignObject>
                   )}
+                </g>
+              );
+            })}
+            {discoverList.map((s) => {
+              const srcs = s.sourceItemIds.map((id) => byId.get(id)).filter((x): x is BoardItem => !!x);
+              if (srcs.length < 2) return null;
+              if (s.kind === 'relation') {
+                const p1 = edgePoint(srcs[0], center(srcs[1]));
+                const p2 = edgePoint(srcs[1], center(srcs[0]));
+                const mx = (p1.x + p2.x) / 2;
+                const my = (p1.y + p2.y) / 2;
+                return (
+                  <g key={s.id} className="pb-edge-suggested is-relation" data-testid="suggested-edge" data-discover-kind="relation">
+                    <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} className="pb-edge-line suggested" markerEnd="url(#pb-arrow-relation)" />
+                    <foreignObject x={mx - 120} y={my - 16} width="240" height="32" style={{ overflow: 'visible' }}>
+                      <div className="pb-suggest-pill is-relation" onMouseDown={(ev) => ev.stopPropagation()}>
+                        <span>{s.relationType || '发现关联'}</span>
+                        <button onClick={() => void acceptSuggestion(s)} disabled={discoverBusyId !== null} data-testid="canvas-discover-accept">采纳</button>
+                        <button onClick={() => dismissSuggestion(s.id)} disabled={discoverBusyId === s.id} data-testid="canvas-discover-dismiss">忽略</button>
+                      </div>
+                    </foreignObject>
+                  </g>
+                );
+              }
+              const cx = Math.round(srcs.reduce((sum, x) => sum + x.x + x.w / 2, 0) / srcs.length);
+              const cy = Math.round(srcs.reduce((sum, x) => sum + x.y + x.h / 2, 0) / srcs.length);
+              return (
+                <g key={s.id} className="pb-edge-suggested is-synthesis" data-testid="suggested-edge" data-discover-kind="synthesis">
+                  {srcs.map((src) => {
+                    const p1 = edgePoint(src, { x: cx, y: cy });
+                    return <path key={src.id} d={synthPath(p1, { x: cx, y: cy })} className="pb-edge-line suggested" />;
+                  })}
+                  <foreignObject x={cx - 130} y={cy - 18} width="260" height="36" style={{ overflow: 'visible' }}>
+                    <div className="pb-suggest-pill is-synthesis" onMouseDown={(ev) => ev.stopPropagation()}>
+                      <span>{s.title}</span>
+                      <button onClick={() => void acceptSuggestion(s)} disabled={discoverBusyId !== null} data-testid="canvas-discover-accept">采纳</button>
+                      <button onClick={() => dismissSuggestion(s.id)} disabled={discoverBusyId === s.id} data-testid="canvas-discover-dismiss">忽略</button>
+                    </div>
+                  </foreignObject>
                 </g>
               );
             })}
             {linkDraft && byId.get(linkDraft.from) && (() => {
               const a = byId.get(linkDraft.from)!;
               const p = edgePoint(a, linkDraft);
-              return <line x1={p.x} y1={p.y} x2={linkDraft.x} y2={linkDraft.y} className="pb-edge-line draft" markerEnd="url(#pb-arrow-sel)" />;
+              const mk = edgeMode === 'relation' ? 'url(#pb-arrow-relation)' : edgeMode === 'synthesis' ? 'url(#pb-arrow-synthesis)' : 'url(#pb-arrow-sel)';
+              return <line x1={p.x} y1={p.y} x2={linkDraft.x} y2={linkDraft.y} className={`pb-edge-line draft mode-${edgeMode}`} markerEnd={mk} />;
             })()}
           </svg>
           {ordered.map((it) => (
@@ -852,14 +1456,27 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
               selected={sel.has(it.id)}
               single={single?.id === it.id}
               editing={editing === it.id}
+              dimmed={isItemDimmed(it)}
+              stale={staleById.get(it.id) ?? false}
+              pendingResynth={pendingResynthId === it.id}
+              canPromote={!!kb}
               onDown={(e) => onItemDown(e, it)}
               onResize={(e) => onResizeDown(e, it)}
               onLink={(e) => onLinkHandleDown(e, it)}
               onEdit={() => (it.type === 'knowledge' ? undefined : it.type === 'file' ? it.fileId && fileState[it.fileId] === 'ok' && attempt(() => api.openFile(it.fileId!)) : setEditing(it.id))}
               onText={(t) => { setText(it.id, t); setEditing(null); }}
+              onToggleCollapse={() => void toggleDerivedMeta(it, { collapsed: !it.meta?.collapsed })}
+              onToggleLock={() => void toggleDerivedMeta(it, { locked: !it.meta?.locked })}
+              onRecompute={() => recomputeDerivedCard(it)}
+              onPromoteKb={() => void promoteDerivedCard(it)}
+              onOpenKb={(id) => kb?.open(id)}
               onMenu={(e) => (it.type === 'file' ? fileMenu(e, it) : it.type === 'knowledge'
                 ? openContextMenu(e, [...(linked(it) ? [{ label: '打开这条知识', testid: 'card-open-kb', onClick: () => kb?.open(it.kbId!) }] : []), { label: '从画布移除（知识库里的条目不动）', onClick: () => { setSel(new Set([it.id])); setTimeout(() => deleteSel(), 0); } }])
-                : openContextMenu(e, [{ label: '编辑文字', onClick: () => setEditing(it.id) }, ...(it.type === 'frame' ? [] : kbMenu(sel.has(it.id) && sel.size > 1 ? [...sel] : [it.id])), { label: '从画布移除', onClick: () => { setSel(new Set([it.id])); setTimeout(() => deleteSel(), 0); } }]))}
+                : openContextMenu(e, [
+                  { label: '编辑文字', onClick: () => setEditing(it.id) },
+                  ...(it.meta?.derivedKind ? [{ label: '升格进知识库', testid: 'card-promote-kb-menu', onClick: () => void promoteDerivedCard(it) }] : it.type === 'frame' ? [] : kbMenu(sel.has(it.id) && sel.size > 1 ? [...sel] : [it.id])),
+                  { label: '从画布移除', onClick: () => { setSel(new Set([it.id])); setTimeout(() => deleteSel(), 0); } },
+                ]))}
             />
           ))}
         </div>
@@ -878,14 +1495,60 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
         )}
         {drawer && <LibraryDrawer state={state} onClose={() => setDrawer(false)} onAdd={(ids) => addFiles(ids, viewCenter())} onSelect={onSelect} />}
         {kbDrawer && kb && <KnowledgeDrawer onBoard={new Set(items.filter((i) => i.type === 'knowledge' && i.kbId !== null).map((i) => i.kbId!))} dataVersion={dataVersion} onClose={() => setKbDrawer(false)} onAdd={(ids) => addKnowledge(ids)} onOpen={kb.open} />}
+        {discoverOpen && (
+          <BoardDiscoverPanel
+            suggestions={discoverList}
+            busy={discoverBusy}
+            busyId={discoverBusyId}
+            onRefresh={() => void runDiscover()}
+            onAccept={(s) => void acceptSuggestion(s)}
+            onDismiss={dismissSuggestion}
+            onFocus={focusSuggestion}
+            onClose={() => setDiscoverOpen(false)}
+          />
+        )}
       </div>
+
+      {harvestModal && (
+        <BoardHarvestModal
+          projectId={projectId}
+          state={state}
+          items={items}
+          selectedIds={[...sel]}
+          initialScopeKind={harvestModal.scopeKind}
+          onClose={() => setHarvestModal(null)}
+          onApplied={async () => {
+            await reload(true);
+            onChanged();
+          }}
+        />
+      )}
+
+      {perspModal && (
+        <BoardPerspectiveDialog
+          title={perspModal.title}
+          subtitle={perspModal.subtitle}
+          kind={perspModal.kind}
+          defaultPerspective={perspModal.defaultPerspective}
+          busy={perspBusy}
+          onClose={() => setPerspModal(null)}
+          onSubmit={submitPerspective}
+        />
+      )}
     </div>
   );
 }
 
-function BoardItemView({ it, file, fstate, kbCard, selected, single, editing, onDown, onResize, onLink, onEdit, onText, onMenu }: {
+function BoardItemView({
+  it, file, fstate, kbCard, selected, single, editing, dimmed, stale, pendingResynth, canPromote,
+  onDown, onResize, onLink, onEdit, onText, onToggleCollapse, onToggleLock, onRecompute, onPromoteKb, onOpenKb, onMenu,
+}: {
   it: BoardItem; file?: FileRow; fstate?: string; kbCard?: KbCard; selected: boolean; single: boolean; editing: boolean;
-  onDown: (e: React.MouseEvent) => void; onResize: (e: React.MouseEvent) => void; onLink: (e: React.MouseEvent) => void; onEdit: () => void; onText: (t: string) => void; onMenu: (e: React.MouseEvent) => void;
+  dimmed: boolean; stale: boolean; pendingResynth: boolean; canPromote: boolean;
+  onDown: (e: React.MouseEvent) => void; onResize: (e: React.MouseEvent) => void; onLink: (e: React.MouseEvent) => void;
+  onEdit: () => void; onText: (t: string) => void;
+  onToggleCollapse: () => void; onToggleLock: () => void; onRecompute: () => void; onPromoteKb: () => void; onOpenKb?: (id: number) => void;
+  onMenu: (e: React.MouseEvent) => void;
 }) {
   const [draft, setDraft] = useState(it.text);
   useEffect(() => setDraft(it.text), [it.text, editing]);
@@ -899,9 +1562,21 @@ function BoardItemView({ it, file, fstate, kbCard, selected, single, editing, on
       if (live.current.draft !== live.current.text) live.current.onText(live.current.draft);
     };
   }, [editing]);
-  const style: React.CSSProperties = { left: it.x, top: it.y, width: it.w, height: it.h };
-  if (it.type === 'note') style.background = NOTE_COLORS[it.color] ?? NOTE_COLORS.yellow;
-  if (it.type === 'frame') style.background = FRAME_COLORS[it.color] ?? FRAME_COLORS.gray;
+
+  const derivedKind = it.meta?.derivedKind;
+  const collapsed = !!it.meta?.collapsed;
+  const locked = !!it.meta?.locked;
+  const style: React.CSSProperties = { left: it.x, top: it.y, width: it.w };
+  if (derivedKind) {
+    if (!collapsed) style.minHeight = it.h;
+  } else {
+    style.height = it.h;
+    if (it.type === 'note') style.background = NOTE_COLORS[it.color] ?? NOTE_COLORS.yellow;
+    if (it.type === 'frame') style.background = FRAME_COLORS[it.color] ?? FRAME_COLORS.gray;
+  }
+
+  const stop = (e: React.MouseEvent) => e.stopPropagation();
+
   const editor = (
     <textarea
       className="pb-edit"
@@ -915,11 +1590,116 @@ function BoardItemView({ it, file, fstate, kbCard, selected, single, editing, on
           (e.target as HTMLTextAreaElement).blur();
         }
       }}
-      onMouseDown={(e) => e.stopPropagation()}
+      onMouseDown={stop}
     />
   );
+
   let body: React.ReactNode;
-  if (it.type === 'file') {
+  if (derivedKind) {
+    const m = it.meta!;
+    body = (
+      <div className={`pb-derived-inner is-${derivedKind} ${collapsed ? 'is-collapsed' : ''}`}>
+        <div className={`pb-derived-head is-${derivedKind}`}>
+          <span className="pb-derived-kind">{derivedKind === 'relation' ? '关联分析卡' : '综合洞察卡'}</span>
+          <span className="pb-derived-badge" data-testid="derived-type-badge">
+            {derivedKind === 'relation' ? (m.relationType || '关联') : `综合 ${m.sourceItemIds?.length ?? 0} 张卡`}
+          </span>
+          {m.perspective && m.perspective !== '通用洞察' && (
+            <span className="pb-derived-persp" title={`视角：${m.perspective}`}>{m.perspective}</span>
+          )}
+          <span className="spacer" />
+          <button
+            className="pb-derived-toggle"
+            onMouseDown={stop}
+            onDoubleClick={stop}
+            onClick={(e) => { e.stopPropagation(); onToggleCollapse(); }}
+            data-testid="card-toggle-collapse"
+          >
+            {collapsed ? '展开' : '收起'}
+          </button>
+        </div>
+
+        {(pendingResynth || stale) && (
+          <div className="pb-derived-alert-row" onMouseDown={stop} onDoubleClick={stop}>
+            {pendingResynth && derivedKind === 'synthesis' ? (
+              <button className="pb-derived-stale" onClick={onRecompute} data-testid="card-resynthesize">
+                <Icon name="refresh" size={11} /> 已接入新卡片 · 重新综合
+              </button>
+            ) : (
+              <button className="pb-derived-stale" onClick={onRecompute} data-testid="card-recompute-stale">
+                <Icon name="refresh" size={11} /> {locked ? '源资料已变（已锁定）' : '源资料已变 · 重算'}
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="pb-derived-body">
+          {editing ? editor : (
+            <div className={`pb-derived-conclusion ${collapsed ? 'clamp' : ''}`} data-testid="derived-conclusion">
+              {it.text || '（暂无结论）'}
+            </div>
+          )}
+
+          {!collapsed && !editing && (
+            <div className="pb-derived-details" data-testid="derived-details">
+              {m.points && m.points.length > 0 && (
+                <ul className="pb-derived-points">
+                  {m.points.map((pt, idx) => <li key={idx}>{pt}</li>)}
+                </ul>
+              )}
+              {m.blindspot && (
+                <div className="pb-derived-block is-blindspot">
+                  <b>盲区风险：</b>{m.blindspot}
+                </div>
+              )}
+              {m.actionHint && (
+                <div className="pb-derived-block is-hint">
+                  <b>{derivedKind === 'synthesis' ? '延伸建议：' : '建议动作：'}</b>{m.actionHint}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="pb-derived-foot" onMouseDown={stop} onDoubleClick={stop}>
+          <button
+            className={`pb-derived-pill ${locked ? 'is-locked' : ''}`}
+            onClick={(e) => { e.stopPropagation(); onToggleLock(); }}
+            data-testid="card-toggle-lock"
+            title={locked ? '已锁定：重算或自动刷新不会覆盖；点击解锁' : '可重算：允许AI更新结论；点击锁定'}
+          >
+            <Icon name="lock" size={11} /> {locked ? '已锁定' : '可重算'}
+          </button>
+          <button
+            className="pb-derived-pill"
+            onClick={(e) => { e.stopPropagation(); onRecompute(); }}
+            disabled={locked}
+            data-testid="card-reanalyze"
+          >
+            重算
+          </button>
+          <span className="spacer" />
+          {kbCard ? (
+            <button
+              className="pb-derived-pill is-kb"
+              onClick={(e) => { e.stopPropagation(); onOpenKb?.(kbCard.id); }}
+              data-testid="card-open-promoted-kb"
+            >
+              <Icon name="book" size={11} /> 已入知识库
+            </button>
+          ) : canPromote ? (
+            <button
+              className="pb-derived-pill is-promote"
+              onClick={(e) => { e.stopPropagation(); onPromoteKb(); }}
+              data-testid="card-promote-kb"
+            >
+              <Icon name="book" size={11} /> 升格进知识库
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  } else if (it.type === 'file') {
     const dangling = !file;
     body = (
       <div className={`pb-file ${dangling ? 'dangling' : ''}`} title={file?.path ?? it.filePath}>
@@ -960,22 +1740,24 @@ function BoardItemView({ it, file, fstate, kbCard, selected, single, editing, on
       </div>
     );
   } else if (it.type === 'frame') {
-    body = <div className="pb-frame-title" onDoubleClick={(e) => { e.stopPropagation(); onEdit(); }}>{editing ? <input className="input input-xs" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => onText(draft)} onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && (e.target as HTMLInputElement).blur()} onMouseDown={(e) => e.stopPropagation()} /> : it.text || '分组'}</div>;
+    body = <div className="pb-frame-title" onDoubleClick={(e) => { e.stopPropagation(); onEdit(); }}>{editing ? <input className="input input-xs" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => onText(draft)} onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && (e.target as HTMLInputElement).blur()} onMouseDown={stop} /> : it.text || '分组'}</div>;
   } else {
     body = editing ? editor : <div className={`pb-text-body ${it.type === 'text' ? 'label' : ''}`}>{it.text || <span className="muted">{it.type === 'note' ? '双击写点什么' : '双击编辑'}</span>}</div>;
   }
+
   return (
     <div
-      className={`pb-item pb-${it.type} ${selected ? 'sel' : ''} ${it.color === 'ai' ? 'ai' : ''}`}
+      className={`pb-item pb-${it.type} ${derivedKind ? `pb-derived is-${derivedKind}` : ''} ${selected ? 'sel' : ''} ${dimmed ? 'dimmed' : ''} ${stale ? 'is-stale' : ''} ${collapsed ? 'is-collapsed' : ''} ${it.color === 'ai' && !derivedKind ? 'ai' : ''}`}
       style={style}
       data-item={it.id}
       data-testid={`board-item-${it.type}`}
+      data-derived-kind={derivedKind ?? undefined}
       onMouseDown={onDown}
       onDoubleClick={(e) => { e.stopPropagation(); onEdit(); }}
       onContextMenu={(e) => { e.stopPropagation(); onMenu(e); }}
     >
       {body}
-      {kbCard && it.type !== 'knowledge' && <span className="pb-kbmark" title={`已在知识库：${kbCard.question}`} data-testid="card-kb-mark"><Icon name="book" size={11} /> 知识</span>}
+      {kbCard && it.type !== 'knowledge' && !derivedKind && <span className="pb-kbmark" title={`已在知识库：${kbCard.question}`} data-testid="card-kb-mark"><Icon name="book" size={11} /> 知识</span>}
       {single && !editing && (
         <>
           <div className="pb-resize" onMouseDown={onResize} title="拖动改变大小" />
@@ -1247,11 +2029,27 @@ export async function renderSnapshot(board: Snap, files: Map<number, FileRow>): 
     const a = byId.get(e.from);
     const b = byId.get(e.to);
     if (!a || !b) continue;
+    const edgeColor = e.kind === 'relation' ? PAPER.category['原始视频'] : e.kind === 'synthesis' ? PAPER.category['品牌素材'] : PAPER.line;
+    g.strokeStyle = edgeColor;
+    g.fillStyle = edgeColor;
+    g.lineWidth = e.kind === 'normal' || !e.kind ? 1.5 : 2.2;
     const p1 = edgePoint(a, center(b));
     const p2 = edgePoint(b, center(a));
     g.beginPath();
     g.moveTo(p1.x, p1.y);
-    g.lineTo(p2.x, p2.y);
+    if (e.kind === 'synthesis') {
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      if (Math.abs(dy) > Math.abs(dx) * 1.35) {
+        const cy = p1.y + dy * 0.55;
+        g.bezierCurveTo(p1.x, cy, p2.x, cy, p2.x, p2.y);
+      } else {
+        const cx = p1.x + dx * 0.55;
+        g.bezierCurveTo(cx, p1.y, cx, p2.y, p2.x, p2.y);
+      }
+    } else {
+      g.lineTo(p2.x, p2.y);
+    }
     g.stroke();
     const head = (from: { x: number; y: number }, to: { x: number; y: number }) => {
       const ang = Math.atan2(to.y - from.y, to.x - from.x);
