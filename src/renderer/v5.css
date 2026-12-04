@@ -1,0 +1,853 @@
+/* ================= v0.5 超级管家样式 =================
+ * 全部基于 styles.css 与 theme/hazard.css 的 CSS 变量（及 color-mix），
+ * 严禁硬编码色值，完整适配 standard / hazard-dark / hazard-light 三主题。
+ */
+
+.v5-kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11px;
+  line-height: 1;
+}
+
+/* ============================================================ 1. 每日一句话横幅 (Home.tsx) */
+
+.v5-daily-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--primary-fill);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  transition: border-color .12s, box-shadow .12s, background .12s;
+}
+.v5-daily-banner:hover {
+  border-color: var(--primary-border);
+  box-shadow: 0 4px 14px var(--shadow-hover-soft);
+}
+.v5-daily-banner.has-warn {
+  border-left-color: var(--warn-line);
+}
+.v5-daily-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.v5-daily-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 240px;
+}
+.v5-daily-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+}
+.v5-daily-sentence {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.5;
+}
+.v5-daily-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  flex-wrap: wrap;
+}
+.v5-daily-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.v5-daily-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.v5-daily-stat:hover {
+  background: var(--item-hover-bg);
+  border-color: var(--border-hover);
+}
+.v5-daily-stat.is-info {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary-strong);
+}
+.v5-daily-stat.is-ok {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+.v5-daily-stat.is-warn {
+  background: var(--warn-bg);
+  border-color: color-mix(in srgb, var(--warn) 42%, var(--line));
+  color: var(--warn-text-strong);
+}
+.v5-daily-stat.is-danger {
+  background: var(--danger-bg);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--line));
+  color: var(--danger-text);
+}
+
+/* ============================================================ 2. 快捷搜索条 (quick.html / quick.tsx) */
+
+body.v5-quick-page {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+  color: var(--text);
+}
+.v5-quick-shell {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  overflow: hidden;
+}
+.v5-quick-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  flex: none;
+}
+.v5-quick-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.4;
+}
+.v5-quick-input::placeholder {
+  color: var(--muted);
+}
+.v5-quick-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px;
+}
+.v5-quick-group {
+  padding: 6px 8px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: .4px;
+}
+.v5-quick-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--text);
+  border: 1px solid transparent;
+  transition: background .1s, border-color .1s;
+}
+.v5-quick-item:hover {
+  background: var(--item-hover-bg);
+}
+.v5-quick-item.on {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  box-shadow: inset 3px 0 0 var(--primary-fill);
+}
+.v5-quick-kind {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--chip-bg);
+  color: var(--text-2);
+}
+.v5-quick-kind.is-file {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  border: 1px solid var(--primary-border);
+}
+.v5-quick-kind.is-kb {
+  background: var(--violet-bg);
+  color: var(--violet-text);
+  border: 1px solid color-mix(in srgb, var(--violet-text) 28%, transparent);
+}
+.v5-quick-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.v5-quick-title {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v5-quick-sub {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v5-quick-item.on .v5-quick-sub {
+  color: var(--text-2);
+}
+.v5-quick-hint {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.v5-quick-item.on .v5-quick-hint {
+  color: var(--primary-strong);
+  font-weight: 600;
+}
+.v5-quick-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  line-height: 1.7;
+}
+.v5-quick-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 14px;
+  background: var(--bar-bg);
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ============================================================ 3. 工作日志 (WorkLog.tsx) */
+
+.v5-worklog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.v5-worklog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.v5-worklog-head p {
+  margin: 0;
+}
+.v5-worklog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.v5-worklog-search {
+  height: 28px;
+  max-width: 260px;
+  min-width: 180px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.v5-worklog-span {
+  margin-left: auto;
+}
+.v5-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.v5-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.v5-stat-card b {
+  font-size: 24px;
+  line-height: 1.2;
+  color: var(--text);
+}
+.v5-stat-card b.is-created {
+  color: var(--ok-text);
+}
+.v5-stat-card b.is-modified {
+  color: var(--primary);
+}
+.v5-stat-card b.is-received {
+  color: var(--warn);
+}
+.v5-report-preview {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.v5-report-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--table-head-bg);
+  border-bottom: 1px solid var(--line);
+}
+.v5-report-pre {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-2);
+  background: var(--inset-bg);
+}
+.v5-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.v5-day-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v5-day-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.v5-day-head h3 {
+  font-size: 15px;
+  color: var(--text);
+}
+.v5-day-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--primary-fill);
+  flex: none;
+}
+.v5-day-projects {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 14px;
+  border-left: 2px solid var(--line);
+}
+.v5-proj-block,
+.v5-proj-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.v5-proj-head,
+.v5-proj-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--table-head-bg);
+  border-bottom: 1px solid var(--line2);
+}
+.v5-proj-head {
+  justify-content: flex-start;
+}
+.v5-proj-card-head h3 {
+  font-size: 14px;
+}
+.v5-proj-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.v5-log-list {
+  display: flex;
+  flex-direction: column;
+}
+.v5-log-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line2);
+  cursor: pointer;
+  transition: background .1s;
+}
+.v5-log-row:last-child {
+  border-bottom: 0;
+}
+.v5-log-row:hover {
+  background: var(--row-hover-bg);
+}
+.v5-act-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.v5-act-badge.is-created {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  border: 1px solid var(--ok-border);
+}
+.v5-act-badge.is-modified {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  border: 1px solid var(--primary-border);
+}
+.v5-act-badge.is-received {
+  background: var(--warn-bg);
+  color: var(--warn-text-strong);
+  border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--line));
+}
+.v5-log-name {
+  font-weight: 600;
+  color: var(--text);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v5-log-cat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.v5-log-rel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v5-log-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+/* ============================================================ 4. 首次十分钟理好向导 (Onboarding.tsx) */
+
+.v5-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.v5-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-weight: 600;
+}
+.v5-step.on {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary-strong);
+}
+.v5-step.done {
+  background: var(--ok-bg-soft);
+  border-color: var(--ok-border-soft);
+  color: var(--ok-text);
+}
+.v5-step-no {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.v5-step.on .v5-step-no {
+  background: var(--primary-fill);
+  border-color: var(--primary-fill);
+  color: var(--on-primary);
+}
+.v5-step.done .v5-step-no {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+.v5-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v5-step-body > p {
+  margin: 0;
+  line-height: 1.6;
+}
+.v5-subhead {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  margin-top: 4px;
+}
+.v5-quick-folders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.v5-folder-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--text);
+  transition: border-color .12s, background .12s;
+}
+.v5-folder-card:hover:not(:disabled) {
+  border-color: var(--border-hover);
+  background: var(--control-hover-bg);
+}
+.v5-folder-card.on {
+  border-color: var(--primary);
+  background: var(--sel-bg-faint);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.v5-folder-card.disabled {
+  opacity: .55;
+  cursor: default;
+}
+.v5-folder-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v5-picked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.v5-picked-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+}
+.v5-template-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.v5-template-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+.v5-template-card:hover {
+  border-color: var(--border-hover);
+  background: var(--control-hover-bg);
+}
+.v5-template-card.on {
+  border-color: var(--primary);
+  background: var(--sel-bg-faint);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.v5-template-card p {
+  margin: 0;
+  line-height: 1.55;
+}
+.v5-tpl-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: auto;
+}
+.v5-safety-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ok-bg-soft);
+  border: 1px solid var(--ok-border-soft);
+  color: var(--ok-text);
+  line-height: 1.6;
+}
+.v5-result-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.v5-result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.v5-result-card b {
+  font-size: 22px;
+  line-height: 1.2;
+}
+.v5-result-cols {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 12px;
+}
+.v5-result-panel {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.v5-cat-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.v5-cat-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.v5-cat-name {
+  width: 88px;
+  flex: none;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v5-cat-num {
+  width: 36px;
+  text-align: right;
+  flex: none;
+}
+.v5-owner-pills {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.v5-owner-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border-radius: 8px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+}
+.v5-owner-box b {
+  font-size: 18px;
+}
+.v5-owner-box.is-company {
+  background: var(--ok-bg-soft);
+  border-color: var(--ok-border-soft);
+  color: var(--ok-text);
+}
+.v5-owner-box.is-personal {
+  background: var(--violet-bg);
+  border-color: color-mix(in srgb, var(--violet-text) 28%, transparent);
+  color: var(--violet-text);
+}
+.v5-owner-pill {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  line-height: 18px;
+  background: var(--chip-bg);
+  color: var(--text-2);
+}
+.v5-owner-pill.is-company {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+.v5-owner-pill.is-personal {
+  background: var(--violet-bg);
+  color: var(--violet-text);
+}
+.v5-sample-table {
+  max-height: 180px;
+}
+
+/* ============================================================ 5. Hazard 主题（hazard-dark / hazard-light）适配 */
+
+:root[data-theme^="hazard"] :is(
+  .v5-daily-banner,
+  .v5-stat-card,
+  .v5-report-preview,
+  .v5-proj-block,
+  .v5-proj-card,
+  .v5-folder-card,
+  .v5-template-card,
+  .v5-safety-banner,
+  .v5-result-card,
+  .v5-result-panel,
+  .v5-owner-box
+) {
+  --cut: 10px;
+  border-color: var(--hz-frame);
+  box-shadow: none;
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+  background-image:
+    linear-gradient(135deg, var(--hz-frame) calc(var(--cut) * .7071 + 1.2px), transparent calc(var(--cut) * .7071 + 1.2px)),
+    linear-gradient(315deg, var(--hz-frame) calc(var(--cut) * .7071 + 1.2px), transparent calc(var(--cut) * .7071 + 1.2px));
+  background-size: calc(var(--cut) + 3px) calc(var(--cut) + 3px);
+  background-position: left top, right bottom;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+}
+
+:root[data-theme^="hazard"] .v5-daily-banner {
+  border-left: 4px solid var(--hz-orange);
+}
+:root[data-theme^="hazard"] .v5-daily-banner.has-warn {
+  border-left-color: var(--hz-amber);
+}
+:root[data-theme^="hazard"] .v5-daily-banner:hover {
+  border-color: var(--hz-orange);
+  --hz-frame: var(--hz-orange);
+}
+
+:root[data-theme^="hazard"] body.v5-quick-page {
+  background: var(--hz-bg);
+  background-image: none;
+}
+:root[data-theme^="hazard"] .v5-quick-shell {
+  --cut: 14px;
+  border: 1px solid var(--hz-orange);
+  --hz-frame: var(--hz-orange);
+  box-shadow: none;
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+  background-image:
+    linear-gradient(135deg, var(--hz-orange) calc(var(--cut) * .7071 + 1.2px), transparent calc(var(--cut) * .7071 + 1.2px)),
+    linear-gradient(315deg, var(--hz-orange) calc(var(--cut) * .7071 + 1.2px), transparent calc(var(--cut) * .7071 + 1.2px));
+  background-size: calc(var(--cut) + 3px) calc(var(--cut) + 3px);
+  background-position: left top, right bottom;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+}
+:root[data-theme^="hazard"] .v5-quick-input-row {
+  border-bottom: 2px solid var(--hz-orange);
+}
+:root[data-theme^="hazard"] .v5-quick-item.on {
+  background: var(--hz-orange-soft);
+  border-color: var(--hz-orange-line);
+  box-shadow: inset 3px 0 0 var(--hz-orange);
+}
+
+:root[data-theme^="hazard"] :is(.v5-folder-card.on, .v5-template-card.on) {
+  border-color: var(--hz-ring);
+  --hz-frame: var(--hz-ring);
+  box-shadow: none;
+  outline: 2px solid var(--hz-ring);
+  outline-offset: -2px;
+}
+
+:root[data-theme^="hazard"] .v5-safety-banner {
+  border-color: var(--hz-green-line);
+  --hz-frame: var(--hz-green-line);
+}
+
+:root[data-theme^="hazard"] .v5-day-dot {
+  background: var(--hz-orange);
+}
+:root[data-theme^="hazard"] .v5-day-projects {
+  border-left-color: var(--hz-frame);
+}
+:root[data-theme^="hazard"] :is(.v5-stat-card b, .v5-result-card b, .v5-owner-box b, .v5-step-no, .v5-kbd) {
+  font-family: var(--hz-mono);
+}
+:root[data-theme^="hazard"] .v5-stat-card b {
+  color: var(--hz-orange-text);
+}
+:root[data-theme^="hazard"] .v5-stat-card b.is-created {
+  color: var(--hz-green-text);
+}
+:root[data-theme^="hazard"] .v5-stat-card b.is-received {
+  color: var(--hz-amber-text);
+}
+:root[data-theme^="hazard"] :is(.v5-act-badge, .v5-daily-stat, .v5-quick-kind, .v5-owner-pill) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
+}

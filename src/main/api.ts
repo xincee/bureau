@@ -7,19 +7,23 @@ import * as rules from '../core/rules';
 import * as publish from '../core/publish';
 import { DEFAULT_GEN, generatePassword, passwordStrength, Vault, type EntryInput, type GenOptions } from '../core/vault';
 import type { ContentMode, MetaSnapshot } from '../core/store';
-import { CATEGORIES } from '../core/categories';
-import { FIELD_TYPE_LABEL, type NewFieldDef } from '../core/fields';
+import { CATEGORIES, classify, DEFAULT_CATEGORY_RULES } from '../core/categories';
+import { FIELD_TYPE_LABEL, extractFieldSuggestions, type NewFieldDef } from '../core/fields';
 import { scanRoot } from '../core/indexer';
-import { KIND_LABEL } from '../core/kinds';
+import { extOf, KIND_LABEL, kindOf } from '../core/kinds';
 import { BUILTIN_TOKENS, dateTokens, renderFolderTemplate, renderTemplate, SEQ_PLACEHOLDER } from '../core/naming';
 import { DEFAULT_NAMING_RULES, HISTORY_DIR, type NamingRule, type Plan } from '../core/organize';
-import { DEFAULT_CATEGORY_RULES } from '../core/categories';
-import { fullHash } from '../core/scanner';
+import { isInside } from '../core/protect';
+import { fullHash, imageSize, partialHash } from '../core/scanner';
 import { buildPlan, markPlanSkips, runPlan, undoBatch } from '../core/service';
 import { defaultConfig, type AppConfig, type QueryFilter, type Store } from '../core/store';
 import type { ThemeId } from '../core/theme';
 import { autoBackup, backupDbBytes, listBackups, makeBackup, readBackup, stamp } from '../core/backup';
+import { buildDailySummary, type DailySummary } from '../core/daily';
+import { applyOnboarding, getQuickFolders, ONBOARDING_TEMPLATES, previewOnboarding, type OnboardingResult, type OnboardingSummary } from '../core/onboarding';
+import { buildWeeklyReportMarkdown, buildWorkLog, type WorkLogOptions } from '../core/worklog';
 import { RootWatcher } from './watcher';
+import type { ShellMenuStatus } from './shellMenu';
 import { aiReady, AiError, chat, isLoopback, KeyStore, normalizeAiConfig, validateAiConfig, type AiConfig, type Crypt } from '../core/ai';
 import * as kb from '../core/knowledge';
 import { ask } from '../core/kbsearch';
@@ -49,6 +53,20 @@ export interface ApiHooks {
   crypt?: Crypt;
   /** The interface theme changed (window background, native title bar). */
   themeChanged?: (theme: ThemeId) => void;
+  /** v0.5: config changed (hot-reload global shortcut & tray). */
+  configChanged?: (cfg: AppConfig) => void;
+  /** v0.5: quick search bar lifecycle & navigation hooks. */
+  quickSearchShow?: () => void;
+  quickSearchHide?: () => void;
+  quickSearchToggle?: () => void;
+  quickSearchStatus?: () => { enabled: boolean; shortcut: string; registered: boolean; error: string | null };
+  quickSearchOpenKb?: (entryId: number) => void;
+  quickSearchOpenFileInApp?: (fileId: number, fileName?: string) => void;
+  /** v0.5: Windows Explorer context menu hooks. */
+  shellMenuStatus?: () => ShellMenuStatus;
+  setShellMenuEnabled?: (enabled: boolean) => ShellMenuStatus;
+  /** v0.5: refresh tray badge & tooltip. */
+  trayRefresh?: () => void;
 }
 
 /** v0.4: what 「AI 起草」 reads — chosen files, a whole folder, or a category. */
@@ -255,6 +273,7 @@ export class Api {
 
   async rescan(id?: number) {
     const ids = id ? [id] : this.store.listRoots().map((r) => r.id);
+    const extDir = externalInboxDir(this.paths.userData);
     const results = [];
     for (const rid of ids) {
       if (this.scanning.has(rid)) continue;
@@ -263,9 +282,11 @@ export class Api {
       this.scanning.add(rid);
       this.emit({ type: 'scan-start', rootId: rid });
       try {
-        const res = await scanRoot(this.store, r, { onProgress: (n, phase) => this.emit({ type: 'scan-progress', rootId: rid, n, phase }) });
+        const res = sameFsPath(r.path, extDir)
+          ? rescanExternalRoot(this.store, r)
+          : await scanRoot(this.store, r, { onProgress: (n, phase) => this.emit({ type: 'scan-progress', rootId: rid, n, phase }) });
         results.push(res);
-        if (res.online) await this.watchRoot(rid);
+        if (res.online && !sameFsPath(r.path, extDir)) await this.watchRoot(rid);
         this.emit({ type: 'scan-done', ...res });
         this.afterScan(res.newIds, res.updatedIds);
       } catch (e: any) {
@@ -275,18 +296,24 @@ export class Api {
       }
     }
     this.store.save();
+    this.hooks.trayRefresh?.();
     return results;
   }
 
   // ------------------------------------------------------------------ metadata edits
   setCategory(ids: number[], category: string | null) {
     this.store.setCategory(ids, category);
+    this.hooks.trayRefresh?.();
   }
   acceptSuggestedCategory(ids: number[]) {
-    return this.store.acceptSuggestedCategory(ids);
+    const n = this.store.acceptSuggestedCategory(ids);
+    this.hooks.trayRefresh?.();
+    return n;
   }
   acceptSuggestions(ids: number[], fieldId?: number) {
-    return this.store.acceptSuggestions(ids, fieldId);
+    const n = this.store.acceptSuggestions(ids, fieldId);
+    this.hooks.trayRefresh?.();
+    return n;
   }
   dismissSuggestion(fileId: number, fieldId: number) {
     this.store.dismissSuggestion(fileId, fieldId);
@@ -298,7 +325,9 @@ export class Api {
     this.store.removeTags(ids, names);
   }
   setFieldValue(ids: number[], fieldId: number, value: unknown) {
-    return this.store.setFieldValue(ids, fieldId, value);
+    const n = this.store.setFieldValue(ids, fieldId, value);
+    this.hooks.trayRefresh?.();
+    return n;
   }
   setNote(id: number, note: string) {
     this.store.setNote(id, note);
@@ -321,6 +350,7 @@ export class Api {
     const before = this.store.getConfig().theme;
     const c = this.store.setConfig(patch);
     if (c.theme && c.theme !== before) this.hooks.themeChanged?.(c.theme);
+    this.hooks.configChanged?.(c);
     return c;
   }
   defaultRules() {
@@ -624,18 +654,24 @@ export class Api {
   }
   reminderDone(key: string) {
     reminders.markDone(this.store, key);
+    this.hooks.trayRefresh?.();
   }
   reminderReopen(key: string) {
     reminders.reopen(this.store, key);
+    this.hooks.trayRefresh?.();
   }
   reminderSnooze(key: string, days: number) {
     reminders.snooze(this.store, key, days);
+    this.hooks.trayRefresh?.();
   }
   addReminder(r: reminders.NewReminder) {
-    return reminders.addReminder(this.store, { ...r, source: r.source ?? '手动' });
+    const id = reminders.addReminder(this.store, { ...r, source: r.source ?? '手动' });
+    this.hooks.trayRefresh?.();
+    return id;
   }
   deleteReminder(id: number) {
     reminders.deleteReminder(this.store, id);
+    this.hooks.trayRefresh?.();
   }
   /** On start and daily: date rules, then notifications for reminders that crossed a threshold. */
   dailyCheck(notify = true) {
@@ -1139,6 +1175,237 @@ export class Api {
     fs.writeFileSync(file, handbookMarkdown(book), 'utf8');
     return { file, total: book.total, stale: book.stale, paragraphs: 0, tables: 0 };
   }
+
+  // ================================================================== v0.5 (PRD v5 Batch 1)
+  // ------------------------------------------------------------------ desktop entry & daily summary
+  dailySummary(): DailySummary {
+    return buildDailySummary(this.store, { backupsDir: this.paths.backups, userDataDir: this.paths.userData });
+  }
+
+  /** Index a single file into the inbox without moving, copying, or renaming the original file. */
+  async inboxFromPath(filePath: string) {
+    const raw = String(filePath ?? '').trim();
+    if (!raw) throw new Error('文件路径不能为空');
+    const abs = path.resolve(raw);
+    if (!fs.existsSync(abs)) throw new Error(`找不到要收进素库的文件：${abs}`);
+    const st = fs.statSync(abs);
+    if (!st.isFile()) throw new Error('请选择文件（如需关联整个文件夹请点「添加文件夹」）');
+
+    const existing =
+      this.store.getFileByPath(abs) ??
+      (process.platform === 'win32'
+        ? (() => {
+            const row = this.store.get<{ id: number }>('SELECT id FROM files WHERE lower(path) = lower(?)', [abs]);
+            return row ? this.store.getFile(Number(row.id)) : undefined;
+          })()
+        : undefined);
+    if (existing) {
+      if (existing.status !== 'inbox') {
+        this.store.sendToInbox(existing.id, existing.inboxReason || '右键收进素库');
+        this.store.save();
+        this.emit({ type: 'index-changed', added: 0 });
+      }
+      this.hooks.trayRefresh?.();
+      return { file: this.store.getFile(existing.id)!, added: false };
+    }
+
+    const extDir = externalInboxDir(this.paths.userData);
+    const roots = this.store.listRoots();
+    const inside = roots.find((r) => !sameFsPath(r.path, extDir) && isInside(r.path, abs));
+    if (inside) {
+      const res = await scanRoot(this.store, inside, { paths: [abs] });
+      this.afterScan(res.newIds, res.updatedIds);
+      const addedRow = this.store.getFileByPath(abs) ?? (res.newIds[0] ? this.store.getFile(res.newIds[0]) : undefined);
+      if (addedRow && addedRow.status !== 'inbox') {
+        this.store.sendToInbox(addedRow.id, '右键收进素库');
+      }
+      this.store.save();
+      this.emit({ ...res, type: 'index-changed' });
+      this.hooks.trayRefresh?.();
+      if (!addedRow) throw new Error(`无法收录文件：${abs}`);
+      return { file: this.store.getFile(addedRow.id)!, added: res.added > 0 };
+    }
+
+    // Outside all registered roots: record under a dedicated readonly holder root without moving the file.
+    fs.mkdirSync(extDir, { recursive: true });
+    let extRoot = roots.find((r) => sameFsPath(r.path, extDir));
+    if (!extRoot) {
+      extRoot = this.store.addRoot(extDir, 'readonly', '桌面与右键收进', 'off');
+    }
+    const size = st.size;
+    const mtime = Math.round(st.mtimeMs);
+    let hash: string | null = null;
+    try {
+      hash = await partialHash(abs, size);
+    } catch {
+      /* unreadable now */
+    }
+    const name = path.basename(abs);
+    const kind = kindOf(name);
+    const cls = classify(abs, this.store.getConfig().categoryRules);
+    let dims: { width: number; height: number } | null = null;
+    if (kind === 'image') dims = await imageSize(abs);
+    const now = Date.now();
+    this.store.run(
+      `INSERT INTO files (root_id, path, rel_path, name, ext, kind, size, mtime, hash_partial, width, height, suggested_category, status, inbox_reason, original_name, added_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'inbox', '右键收进素库', ?, ?)`,
+      [extRoot.id, abs, name, name, extOf(name), kind, size, mtime, hash, dims?.width ?? null, dims?.height ?? null, cls.category, name, now],
+    );
+    const id = this.store.lastId();
+    const sugg = extractFieldSuggestions(abs, this.store.listFields());
+    if (sugg.length) this.store.setSuggestions(id, sugg);
+    this.afterScan([id], []);
+    if (this.store.getFile(id)?.status !== 'inbox') {
+      this.store.sendToInbox(id, '右键收进素库');
+    }
+    this.store.save();
+    this.emit({ type: 'index-changed', added: 1 });
+    this.hooks.trayRefresh?.();
+    return { file: this.store.getFile(id)!, added: true };
+  }
+
+  quickSearch(q: string) {
+    const keyword = String(q ?? '').trim();
+    if (!keyword) {
+      return {
+        files: this.store.query({ sort: 'added_desc', limit: 6 }),
+        kb: kb.listEntries(this.store, { status: 'active' }).slice(0, 4),
+      };
+    }
+    return {
+      files: this.store.query({ q: keyword, limit: 10 }),
+      kb: kb.listEntries(this.store, { q: keyword, status: 'active' }).slice(0, 6),
+    };
+  }
+  quickSearchShow() {
+    this.hooks.quickSearchShow?.();
+  }
+  quickSearchHide() {
+    this.hooks.quickSearchHide?.();
+  }
+  quickSearchToggle() {
+    this.hooks.quickSearchToggle?.();
+  }
+  quickSearchStatus() {
+    const cfg = this.store.getConfig();
+    return this.hooks.quickSearchStatus?.() ?? {
+      enabled: cfg.quickSearchEnabled !== false,
+      shortcut: cfg.quickSearchShortcut || 'Alt+Space',
+      registered: false,
+      error: null,
+    };
+  }
+  quickSearchOpenKb(entryId: number) {
+    this.hooks.quickSearchOpenKb?.(entryId);
+  }
+  quickSearchOpenFileInApp(fileId: number, fileName?: string) {
+    this.hooks.quickSearchOpenFileInApp?.(fileId, fileName);
+  }
+  shellMenuStatus(): ShellMenuStatus {
+    return this.hooks.shellMenuStatus?.() ?? { supported: process.platform === 'win32', enabled: false, command: '' };
+  }
+  setShellMenuEnabled(enabled: boolean): ShellMenuStatus {
+    return this.hooks.setShellMenuEnabled?.(enabled) ?? {
+      supported: process.platform === 'win32',
+      enabled: false,
+      command: '',
+      error: '未接入资源管理器右键菜单服务',
+    };
+  }
+
+  // ------------------------------------------------------------------ worklog & onboarding
+  worklog(opts: WorkLogOptions = {}) {
+    return buildWorkLog(this.store, opts);
+  }
+  worklogReport(opts: WorkLogOptions = {}) {
+    return buildWeeklyReportMarkdown(buildWorkLog(this.store, opts));
+  }
+  async exportWorklogReport(opts: WorkLogOptions = {}, target?: string) {
+    const res = buildWorkLog(this.store, opts);
+    const md = buildWeeklyReportMarkdown(res);
+    let file = target;
+    if (!file) {
+      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+      const prefix = res.range === 'today' ? '今日做了什么' : res.range === 'month' ? '本月做了什么' : '本周做了什么';
+      const r = await dialog.showSaveDialog(win, {
+        title: '导出工作日志',
+        defaultPath: `${prefix}-${stamp().slice(0, 8)}.md`,
+        filters: [{ name: 'Markdown 文档', extensions: ['md'] }],
+      });
+      if (r.canceled || !r.filePath) return null;
+      file = r.filePath;
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, md, 'utf8');
+    return { file, count: res.totalFiles };
+  }
+  async copyText(text: string) {
+    const val = String(text ?? '');
+    for (let i = 0; i < 4; i++) {
+      await clipboard.writeText(val);
+      if ((await clipboard.readText()) === val) break;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    return true;
+  }
+
+  onboardingTemplates() {
+    return ONBOARDING_TEMPLATES;
+  }
+  onboardingQuickFolders() {
+    return getQuickFolders((k) => app.getPath(k), this.store.listRoots());
+  }
+  onboardingPreview(folders: string[], templateId: string): Promise<OnboardingSummary> {
+    return previewOnboarding(folders, templateId, this.store.listRoots());
+  }
+  async onboardingApply(folders: string[], templateId: string, contentMode: ContentMode = 'off'): Promise<OnboardingResult> {
+    const res = await applyOnboarding(this.store, folders, templateId, contentMode);
+    for (const r of res.addedRoots) await this.watchRoot(r.id);
+    this.emit({ type: 'roots-changed' });
+    this.kickContent();
+    this.hooks.trayRefresh?.();
+    return res;
+  }
+}
+
+function externalInboxDir(userData: string): string {
+  return path.join(userData, 'inbox-external');
+}
+
+function sameFsPath(a: string, b: string): boolean {
+  const ra = path.resolve(a);
+  const rb = path.resolve(b);
+  return process.platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+}
+
+function rescanExternalRoot(store: Store, root: { id: number; path: string }) {
+  const rows = store.all<{ id: number; path: string; size: number; mtime: number }>('SELECT id, path, size, mtime FROM files WHERE root_id = ?', [root.id]);
+  const missing: number[] = [];
+  let updated = 0;
+  const updatedIds: number[] = [];
+  for (const r of rows) {
+    const fp = String(r.path);
+    if (!fs.existsSync(fp)) {
+      missing.push(Number(r.id));
+      continue;
+    }
+    try {
+      const st = fs.statSync(fp);
+      const mtime = Math.round(st.mtimeMs);
+      if (st.size !== Number(r.size) || Math.abs(mtime - Number(r.mtime)) > 1000) {
+        store.run("UPDATE files SET size = ?, mtime = ?, hash_full = NULL, thumb = 'none', thumb_frames = 0, text_status = NULL WHERE id = ?", [st.size, mtime, r.id]);
+        store.content?.remove([Number(r.id)]);
+        updated++;
+        updatedIds.push(Number(r.id));
+      }
+    } catch {
+      /* ignore inaccessible */
+    }
+  }
+  if (missing.length) store.deleteFileRecords(missing);
+  store.updateRoot(root.id, { online: true, lastScan: Date.now() });
+  const total = Number(store.get<{ n: number }>('SELECT COUNT(*) AS n FROM files WHERE root_id = ?', [root.id])?.n ?? 0);
+  return { rootId: root.id, online: true, added: 0, updated, moved: 0, removed: missing.length, total, newIds: [] as number[], updatedIds };
 }
 
 /** UTF-8 when valid, otherwise GB18030 (Chinese Windows text files). */

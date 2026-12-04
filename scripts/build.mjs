@@ -38,6 +38,12 @@ await run({
   bundle: true, platform: 'browser', format: 'iife', target: 'chrome130', jsx: 'automatic', minify: prod,
   define: { 'process.env.NODE_ENV': JSON.stringify(prod ? 'production' : 'development'), ...themeDefine },
 });
+await run({
+  entryPoints: [path.join(root, 'src/renderer/quick.tsx')],
+  outfile: path.join(dist, 'renderer/quick.js'),
+  bundle: true, platform: 'browser', format: 'iife', target: 'chrome130', jsx: 'automatic', minify: prod,
+  define: { 'process.env.NODE_ENV': JSON.stringify(prod ? 'production' : 'development'), ...themeDefine },
+});
 // v0.2: hidden low-priority window for PDF text / OCR.
 await run({
   entryPoints: [path.join(root, 'src/ocr/ocr.ts')],
@@ -46,8 +52,12 @@ await run({
   define: { 'process.env.NODE_ENV': JSON.stringify(prod ? 'production' : 'development') },
 });
 fs.copyFileSync(path.join(root, 'src/renderer/index.html'), path.join(dist, 'renderer/index.html'));
+fs.copyFileSync(path.join(root, 'src/renderer/quick.html'), path.join(dist, 'renderer/quick.html'));
 fs.copyFileSync(path.join(root, 'src/renderer/styles.css'), path.join(dist, 'renderer/styles.css'));
 fs.copyFileSync(path.join(root, 'src/renderer/knowledge.css'), path.join(dist, 'renderer/knowledge.css'));
+if (fs.existsSync(path.join(root, 'src/renderer/v5.css'))) {
+  fs.copyFileSync(path.join(root, 'src/renderer/v5.css'), path.join(dist, 'renderer/v5.css'));
+}
 // Hazard themes: stylesheet, hexagon grid tiles, bundled fonts with their licence files.
 fs.cpSync(path.join(root, 'src/renderer/theme'), path.join(dist, 'renderer/theme'), { recursive: true });
 fs.copyFileSync(path.join(root, 'src/ocr/ocr.html'), path.join(dist, 'renderer/ocr.html'));

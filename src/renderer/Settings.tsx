@@ -9,7 +9,7 @@ type Tab = 'folders' | 'categories' | 'naming' | 'fields' | 'tags' | 'general' |
 export function SettingsModal({ state, onClose, onChanged, initialTab = 'folders' }: { state: AppState; onClose: () => void; onChanged: () => void; initialTab?: Tab }) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const tabs: [Tab, string][] = [
-    ['folders', '文件夹'], ['categories', '分类规则'], ['naming', '命名规则与目录模板'], ['fields', '自定义字段'], ['tags', '标签与快捷键'], ['general', '提醒与保险箱'], ['ai', 'AI 模型'], ['theme', '界面主题'], ['backup', '数据与备份'], ['about', '关于 / 后续功能'],
+    ['folders', '文件夹'], ['categories', '分类规则'], ['naming', '命名规则与目录模板'], ['fields', '自定义字段'], ['tags', '标签与快捷键'], ['general', '常规与提醒'], ['ai', 'AI 模型'], ['theme', '界面主题'], ['backup', '数据与备份'], ['about', '关于 / 后续功能'],
   ];
   return (
     <Modal title={<><Icon name="gear" /> 设置</>} onClose={onClose} width={1040} className="settings-modal">
@@ -446,26 +446,161 @@ function TagsTab({ state, onChanged }: { state: AppState; onChanged: () => void 
   );
 }
 
+type EntryConfigPatch = Partial<AppState['config']> & {
+  quickSearchEnabled?: boolean;
+  quickSearchShortcut?: string;
+  minimizeToTray?: boolean;
+};
+
+interface ShortcutStatus {
+  enabled: boolean;
+  shortcut: string;
+  registered: boolean;
+  error: string | null;
+}
+
+interface ShellMenuState {
+  supported: boolean;
+  enabled: boolean;
+  command: string;
+  error?: string;
+}
+
+async function callEntryApi<T = any>(method: string, ...args: unknown[]): Promise<T> {
+  const fn = (api as unknown as Record<string, ((...a: unknown[]) => Promise<T>) | undefined>)[method];
+  if (typeof fn === 'function') return fn(...args);
+  try {
+    return (await window.suku.call(method, ...args)) as T;
+  } catch (e: any) {
+    const msg = String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    throw new Error(msg);
+  }
+}
+
 function GeneralTab({ state, onChanged }: { state: AppState; onChanged: () => void }) {
-  const c = state.config;
-  const set = async (patch: Partial<AppState['config']>) => {
-    await attempt(() => api.saveConfig(patch), '已保存');
-    onChanged();
+  const c = state.config as AppState['config'] & {
+    quickSearchEnabled?: boolean;
+    quickSearchShortcut?: string;
+    minimizeToTray?: boolean;
   };
+  const [shortcut, setShortcut] = useState(c.quickSearchShortcut || 'Alt+Space');
+  const [scStatus, setScStatus] = useState<ShortcutStatus | null>(null);
+  const [shellMenu, setShellMenu] = useState<ShellMenuState | null>(null);
+
+  const loadEntryState = () => {
+    void callEntryApi<ShortcutStatus>('quickSearchStatus').then(setScStatus).catch(() => undefined);
+    void callEntryApi<ShellMenuState>('shellMenuStatus').then(setShellMenu).catch(() => undefined);
+  };
+
+  useEffect(() => {
+    setShortcut(c.quickSearchShortcut || 'Alt+Space');
+  }, [c.quickSearchShortcut]);
+
+  useEffect(() => {
+    loadEntryState();
+  }, []);
+
+  const set = async (patch: EntryConfigPatch, okText = '已保存') => {
+    await attempt(() => api.saveConfig(patch as Partial<AppState['config']>), okText);
+    onChanged();
+    loadEntryState();
+  };
+
+  const applyShortcut = async (next: string) => {
+    const clean = next.trim() || 'Alt+Space';
+    setShortcut(clean);
+    await set({ quickSearchShortcut: clean }, `全局快捷键已设为 ${clean}`);
+  };
+
+  const toggleShellMenu = async (enabled: boolean) => {
+    const res = await attempt(async () => {
+      const r = await callEntryApi<ShellMenuState>('setShellMenuEnabled', enabled);
+      if (r.error) throw new Error(r.error);
+      return r;
+    }, enabled ? '已开启资源管理器右键「收进素库」' : '已关闭资源管理器右键「收进素库」');
+    if (res) setShellMenu(res);
+  };
+
   return (
     <div>
-      <h3>到期提醒</h3>
-      <label className="form-row checkbox"><input type="checkbox" checked={c.notifyReminders !== false} onChange={(e) => set({ notifyReminders: e.target.checked })} /> 弹出 Windows 通知（打开素库时、每天一次、以及进入 30 / 7 / 1 天提醒期时）</label>
+      <h3>桌面入口与快捷键</h3>
+      <label className="form-row checkbox">
+        <input
+          type="checkbox"
+          checked={c.quickSearchEnabled !== false}
+          onChange={(e) => void set({ quickSearchEnabled: e.target.checked })}
+          data-testid="setting-quick-search-enabled"
+        />
+        启用全局快捷搜索条（在任何窗口随时呼出，搜文件和知识库）
+      </label>
+      <div className="form-row">
+        <span>全局快捷键</span>
+        <div className="row gap center">
+          <input
+            className="input input-sm mono"
+            style={{ width: 200 }}
+            value={shortcut}
+            disabled={c.quickSearchEnabled === false}
+            onChange={(e) => setShortcut(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') void applyShortcut(shortcut); }}
+            placeholder="Alt+Space"
+            data-testid="setting-quick-search-shortcut"
+          />
+          <button type="button" className="btn btn-sm" disabled={c.quickSearchEnabled === false} onClick={() => void applyShortcut(shortcut)} data-testid="setting-quick-search-save">应用热键</button>
+          <button type="button" className="btn btn-sm" onClick={() => void callEntryApi('quickSearchShow').catch(() => undefined)} data-testid="setting-quick-search-open">立即呼出</button>
+          {scStatus && (
+            <span className={`mini-badge ${scStatus.registered ? 'cur' : scStatus.enabled ? 'off' : ''}`}>
+              {!scStatus.enabled ? '已关闭' : scStatus.registered ? '已生效' : '未注册'}
+            </span>
+          )}
+        </div>
+        <div className="row gap center small muted" style={{ marginTop: 4 }}>
+          <span>常用组合：</span>
+          {['Alt+Space', 'Alt+K', 'Ctrl+Shift+Space'].map((preset) => (
+            <button key={preset} type="button" className="link mono" onClick={() => void applyShortcut(preset)}>{preset}</button>
+          ))}
+        </div>
+        {scStatus?.error && <div className="notice warn">{scStatus.error}</div>}
+      </div>
+
+      <label className="form-row checkbox">
+        <input
+          type="checkbox"
+          checked={c.minimizeToTray !== false}
+          onChange={(e) => void set({ minimizeToTray: e.target.checked })}
+          data-testid="setting-minimize-to-tray"
+        />
+        关闭主窗口时最小化到系统托盘（保留全局快捷键与后台提醒；托盘菜单可彻底退出）
+      </label>
+
+      <label className="form-row checkbox">
+        <input
+          type="checkbox"
+          checked={Boolean(shellMenu?.enabled)}
+          disabled={shellMenu ? !shellMenu.supported : state.platform !== 'win32'}
+          onChange={(e) => void toggleShellMenu(e.target.checked)}
+          data-testid="setting-shell-menu"
+        />
+        在 Windows 资源管理器右键菜单添加「收进素库」（无需管理员权限，只建索引不移动原文件）
+      </label>
+      <p className="muted small">
+        {shellMenu && !shellMenu.supported
+          ? '当前系统不是 Windows，资源管理器右键菜单仅在 Windows 可用。'
+          : '开启后可在任意文件上点右键 →「收进素库」直接进收件箱。'}
+      </p>
+
+      <h3 style={{ marginTop: 18 }}>到期提醒</h3>
+      <label className="form-row checkbox"><input type="checkbox" checked={c.notifyReminders !== false} onChange={(e) => void set({ notifyReminders: e.target.checked })} /> 弹出 Windows 通知（打开素库时、每天一次、以及进入 30 / 7 / 1 天提醒期时）</label>
       <p className="muted small">Windows 需要开始菜单里有素库的快捷方式才会显示通知，素库第一次提醒时会自动建一个（只是快捷方式）。如果没看到通知，检查 Windows 设置 → 系统 → 通知 里素库是否打开。</p>
       <div className="row gap"><button className="btn btn-sm" onClick={() => attempt(async () => { const n = await api.dailyCheck(true); toast(n ? `有 ${n} 项提醒` : '现在没有需要提醒的事项', 'info'); })}>现在检查一次</button></div>
       <h3 style={{ marginTop: 18 }}>密码保险箱</h3>
       <div className="row gap center">
         <span>闲置</span>
-        <select className="input input-sm" value={c.vaultIdleMinutes ?? 5} onChange={(e) => set({ vaultIdleMinutes: Number(e.target.value) })}>
+        <select className="input input-sm" value={c.vaultIdleMinutes ?? 5} onChange={(e) => void set({ vaultIdleMinutes: Number(e.target.value) })}>
           {[1, 3, 5, 10, 15, 30].map((n) => <option key={n} value={n}>{n} 分钟</option>)}
         </select>
         <span>后自动锁定；复制的密码</span>
-        <select className="input input-sm" value={c.vaultClipboardSeconds ?? 30} onChange={(e) => set({ vaultClipboardSeconds: Number(e.target.value) })}>
+        <select className="input input-sm" value={c.vaultClipboardSeconds ?? 30} onChange={(e) => void set({ vaultClipboardSeconds: Number(e.target.value) })}>
           {[10, 20, 30, 60, 90].map((n) => <option key={n} value={n}>{n} 秒</option>)}
         </select>
         <span>后从剪贴板清除</span>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import type { DailySummary } from '../core/daily';
 import { api, daysText, fmtDate, fmtSize, type AppState, type Dashboard, type UnfinishedKind } from './api';
 import { Thumb } from './Grid';
 import { attempt, Icon } from './ui';
@@ -11,18 +12,54 @@ export const UNFINISHED_LABEL: Record<UnfinishedKind, string> = {
 };
 
 export type HomeGo =
-  | { kind: 'inbox' } | { kind: 'unfinished'; value: UnfinishedKind } | { kind: 'reminders' } | { kind: 'social' } | { kind: 'rules' } | { kind: 'all' } | { kind: 'knowledge'; tab?: 'entries' | 'ask' | 'drafts'; state?: 'stale' };
+  | { kind: 'inbox' }
+  | { kind: 'unfinished'; value: UnfinishedKind }
+  | { kind: 'reminders' }
+  | { kind: 'social' }
+  | { kind: 'rules' }
+  | { kind: 'all' }
+  | { kind: 'worklog' }
+  | { kind: 'onboarding' }
+  | { kind: 'settings'; tab?: 'folders' | 'general' | 'backup' }
+  | { kind: 'knowledge'; tab?: 'entries' | 'ask' | 'drafts'; state?: 'stale' };
+
+async function fetchDailySummary(): Promise<DailySummary | null> {
+  try {
+    const fn = (api as unknown as { dailySummary?: () => Promise<DailySummary> }).dailySummary;
+    if (typeof fn === 'function') return await fn();
+    return (await window.suku.call('dailySummary')) as DailySummary;
+  } catch {
+    return null;
+  }
+}
+
+function goForDailyTarget(target: DailySummary['targetAction']): HomeGo {
+  switch (target) {
+    case 'reminders': return { kind: 'reminders' };
+    case 'inbox': return { kind: 'inbox' };
+    case 'backup': return { kind: 'settings', tab: 'backup' };
+    case 'worklog': return { kind: 'worklog' };
+    default: return { kind: 'all' };
+  }
+}
 
 export function HomeView({ state, dataVersion, go, onSelect, onOrganizeQueue, onTriage }: {
   state: AppState; dataVersion: number; go: (n: HomeGo) => void; onSelect: (id: number) => void; onOrganizeQueue: () => void; onTriage: () => void;
 }) {
   const [d, setD] = useState<Dashboard | null>(null);
+  const [daily, setDaily] = useState<DailySummary | null>(null);
   useEffect(() => {
     void api.dashboard().then(setD);
+    void fetchDailySummary().then(setDaily);
   }, [dataVersion]);
   if (!d) return <div className="page"><div className="muted">加载中…</div></div>;
   const c = d.counts;
   const unfinishedTotal = Object.values(c.unfinished).reduce((a, b) => a + b, 0);
+  const dueTotal = daily ? daily.overdueReminders + daily.dueSoonReminders : 0;
+  const dueTone = !daily ? 'is-ok' : daily.overdueReminders > 0 ? 'is-danger' : daily.dueSoonReminders > 0 ? 'is-warn' : 'is-ok';
+  const driveLabel = daily?.primaryDrive
+    ? (daily.primaryDrive.drive.endsWith('\\') ? `${daily.primaryDrive.drive.slice(0, 2)} 盘` : daily.primaryDrive.drive)
+    : '';
   return (
     <div className="page home" data-testid="home">
       <div className="home-head">
@@ -31,8 +68,71 @@ export function HomeView({ state, dataVersion, go, onSelect, onOrganizeQueue, on
           <p className="muted">今天要处理的事都在这里。{state.migratedFrom ? `（资料库已从旧版升级到 v${state.version}，原有数据都保留了，升级前的数据库另存了一份 .bak）` : ''}</p>
         </div>
         <div className="spacer" />
+        <button className="btn" onClick={() => go({ kind: 'worklog' })} data-testid="home-worklog"><Icon name="clock" size={15} /> 工作日志</button>
+        <button className="btn" onClick={() => go({ kind: 'onboarding' })} data-testid="home-onboarding"><Icon name="wand" size={15} /> 十分钟理好</button>
         {c.inbox > 0 && <button className="btn btn-primary" onClick={onTriage} data-testid="home-triage"><Icon name="inbox" size={15} /> 快速整理收件箱（{c.inbox}）</button>}
       </div>
+      {daily && (
+        <div
+          className={`v5-daily-banner ${daily.needsAttention ? 'has-warn' : ''}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => go(goForDailyTarget(daily.targetAction))}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(goForDailyTarget(daily.targetAction)); } }}
+          data-testid="daily-banner"
+        >
+          <div className="v5-daily-head">
+            <div className="v5-daily-main">
+              <span className="v5-daily-icon"><Icon name="bell" size={16} /></span>
+              <div>
+                <div className="muted small">每日一句话 · <span className="mono">{daily.date}</span></div>
+                <div className="v5-daily-sentence" data-testid="daily-sentence">{daily.sentence}</div>
+              </div>
+            </div>
+            <div className="v5-daily-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={(e) => { e.stopPropagation(); go(goForDailyTarget(daily.targetAction)); }}
+              >
+                去处理
+              </button>
+            </div>
+          </div>
+          <div className="v5-daily-stats">
+            <button
+              type="button"
+              className={`v5-daily-stat ${daily.todayNewFiles > 0 ? 'is-info' : 'is-ok'}`}
+              onClick={(e) => { e.stopPropagation(); go(daily.inboxCount > 0 ? { kind: 'inbox' } : { kind: 'worklog' }); }}
+            >
+              今日新进 {daily.todayNewFiles}
+            </button>
+            <button
+              type="button"
+              className={`v5-daily-stat ${dueTone}`}
+              onClick={(e) => { e.stopPropagation(); go({ kind: 'reminders' }); }}
+            >
+              到期提醒 {dueTotal}
+            </button>
+            {daily.primaryDrive && (
+              <button
+                type="button"
+                className={`v5-daily-stat ${daily.primaryDrive.low ? 'is-warn' : 'is-ok'}`}
+                onClick={(e) => { e.stopPropagation(); go({ kind: 'all' }); }}
+              >
+                {driveLabel}剩 {fmtSize(daily.primaryDrive.free)}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`v5-daily-stat ${daily.backupNeedsAction ? 'is-warn' : 'is-ok'}`}
+              onClick={(e) => { e.stopPropagation(); go({ kind: 'settings', tab: 'backup' }); }}
+            >
+              {daily.backupHint}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="dash">
         <div className="dash-card stat" onClick={() => go({ kind: 'inbox' })} data-testid="dash-inbox">
           <div className="dash-label"><Icon name="inbox" size={15} /> 收件箱</div>

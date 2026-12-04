@@ -10,11 +10,21 @@ import type { AskResult, EntryHit, PassageHit } from '../core/kbsearch';
 import type { AiAnswer, ContextItem } from '../core/kbai';
 import type { AiConfig } from '../core/ai';
 import type { HandbookOptions } from '../core/kbexport';
+import type { DailySummary, DailyDriveStat, DailyReminderBrief } from '../core/daily';
+import type { OnboardingTemplate, OnboardingTemplateId, OwnerGuess, QuickFolderOption, OnboardingSummary, OnboardingResult } from '../core/onboarding';
+import type { WorkLogRange, WorkLogAction, WorkLogOptions, WorkLogItem, WorkLogProjectGroup, WorkLogDay, WorkLogResult } from '../core/worklog';
 
 export type { FileRow, QueryFilter, RootRec, SmartFolder, AppConfig, VersionGroupInfo, FieldDef, NewFieldDef, Plan, OpLog, NamingRule, BatchRec };
 export type { TagInfo, UnfinishedKind, MetaSnapshot, ContentMode, TriageKey, ReminderItem, NewReminder, Rule, NewRule, FilePlan, RuleLogRec, QueueItem, Condition, Action, Trigger, Change };
 export type { PublishRecord, NewPublishRecord, PublishStatus, VaultEntrySummary, VaultEntry, EntryInput, GenOptions };
 export type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput, KbOwner, KbSort, AskResult, EntryHit, PassageHit, AiAnswer, ContextItem, AiConfig, HandbookOptions };
+export type { DailySummary, DailyDriveStat, DailyReminderBrief };
+export type { OnboardingTemplate, OnboardingTemplateId, OwnerGuess, QuickFolderOption, OnboardingSummary, OnboardingResult };
+export type { WorkLogRange, WorkLogAction, WorkLogOptions, WorkLogItem, WorkLogProjectGroup, WorkLogDay, WorkLogResult };
+
+export interface QuickSearchStatus { enabled: boolean; shortcut: string; registered: boolean; error: string | null }
+export interface QuickSearchResult { files: FileRow[]; kb: KbEntry[] }
+export interface ShellMenuStatus { supported: boolean; enabled: boolean; command: string; error?: string }
 
 export interface AiStatus { config: AiConfig; ready: boolean; problem: string | null; hasKey: boolean; encryption: boolean; local: boolean }
 export type DraftScope = { kind: 'files'; ids: number[] } | { kind: 'root'; rootId: number } | { kind: 'category'; category: string };
@@ -235,6 +245,26 @@ export const api = {
   aiSetKey: (key: string) => call<AiStatus>('aiSetKey', key),
   aiClearKey: () => call<AiStatus>('aiClearKey'),
   aiTest: (patch: Partial<AiConfig> = {}, typedKey = '') => call<{ ms: number; reply: string; model: string }>('aiTest', patch, typedKey),
+  // ---- v0.5 PRD v5 Batch 1
+  dailySummary: () => call<DailySummary>('dailySummary'),
+  inboxFromPath: (filePath: string) => call<{ file: FileRow; added: boolean }>('inboxFromPath', filePath),
+  quickSearch: (q: string) => call<QuickSearchResult>('quickSearch', q),
+  quickSearchShow: () => call<void>('quickSearchShow'),
+  quickSearchHide: () => call<void>('quickSearchHide'),
+  quickSearchToggle: () => call<void>('quickSearchToggle'),
+  quickSearchStatus: () => call<QuickSearchStatus>('quickSearchStatus'),
+  quickSearchOpenKb: (entryId: number) => call<void>('quickSearchOpenKb', entryId),
+  quickSearchOpenFileInApp: (fileId: number, fileName?: string) => call<void>('quickSearchOpenFileInApp', fileId, fileName),
+  shellMenuStatus: () => call<ShellMenuStatus>('shellMenuStatus'),
+  setShellMenuEnabled: (enabled: boolean) => call<ShellMenuStatus>('setShellMenuEnabled', enabled),
+  worklog: (opts: WorkLogOptions = {}) => call<WorkLogResult>('worklog', opts),
+  worklogReport: (opts: WorkLogOptions = {}) => call<string>('worklogReport', opts),
+  exportWorklogReport: (opts: WorkLogOptions = {}, target?: string) => call<{ file: string; count: number } | null>('exportWorklogReport', opts, target),
+  copyText: (text: string) => call<boolean>('copyText', text),
+  onboardingTemplates: () => call<OnboardingTemplate[]>('onboardingTemplates'),
+  onboardingQuickFolders: () => call<QuickFolderOption[]>('onboardingQuickFolders'),
+  onboardingPreview: (folders: string[], templateId: string) => call<OnboardingSummary>('onboardingPreview', folders, templateId),
+  onboardingApply: (folders: string[], templateId: string, contentMode: ContentMode = 'off') => call<OnboardingResult>('onboardingApply', folders, templateId, contentMode),
 };
 
 export const mediaUrl = (id: number) => `suku://app/media/${id}`;

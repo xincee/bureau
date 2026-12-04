@@ -15,12 +15,14 @@ import { SettingsModal } from './Settings';
 import { applyTheme } from './theme';
 import { runThumbWorker } from './thumbs';
 import { AddFolderModal, BatchFieldModal, DupesView, VersionsView } from './Views';
+import { WorkLogView } from './WorkLog';
+import { OnboardingModal } from './Onboarding';
 import { attempt, catColor, ConfirmHost, Icon, promptDialog, PromptHost, toast, Toasts } from './ui';
 
 type Nav =
   | { kind: 'all' } | { kind: 'inbox' } | { kind: 'category'; value: string } | { kind: 'uncategorized' } | { kind: 'favorites' } | { kind: 'recent' }
   | { kind: 'smart'; id: number } | { kind: 'root'; id: number } | { kind: 'versions' } | { kind: 'dupes' } | { kind: 'batches' }
-  | { kind: 'home' } | { kind: 'unfinished'; value: UnfinishedKind } | { kind: 'reminders' } | { kind: 'rules' } | { kind: 'social' } | { kind: 'vault' } | { kind: 'knowledge' };
+  | { kind: 'home' } | { kind: 'unfinished'; value: UnfinishedKind } | { kind: 'reminders' } | { kind: 'rules' } | { kind: 'social' } | { kind: 'vault' } | { kind: 'knowledge' } | { kind: 'worklog' };
 
 interface Filters {
   q: string;
@@ -56,6 +58,7 @@ function navTitle(nav: Nav, state: AppState | null): string {
     case 'social': return '社媒素材';
     case 'vault': return '密码保险箱';
     case 'knowledge': return '知识库';
+    case 'worklog': return '工作日志';
   }
 }
 
@@ -68,7 +71,7 @@ export function App() {
   const [focusId, setFocusId] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<number | null>(null);
   const [view, setView] = useState<'grid' | 'list'>('grid');
-  const [modal, setModal] = useState<null | { type: 'settings'; tab?: any } | { type: 'organize'; rootId?: number; fromQueue?: boolean } | { type: 'add'; path?: string } | { type: 'batchField' }>(null);
+  const [modal, setModal] = useState<null | { type: 'settings'; tab?: any } | { type: 'organize'; rootId?: number; fromQueue?: boolean } | { type: 'add'; path?: string } | { type: 'batchField' } | { type: 'onboarding' }>(null);
   const [triage, setTriage] = useState(false);
   const [qlId, setQlId] = useState<number | null>(null);
   const [content, setContent] = useState<ContentStatus | null>(null);
@@ -101,7 +104,7 @@ export function App() {
         const sf = state.smartFolders.find((s) => s.id === nav.id);
         return { ...(sf?.filter ?? {}), ...base, category: sf?.filter.category, view: sf?.filter.view, rootId: sf?.filter.rootId };
       }
-      case 'versions': case 'dupes': case 'batches': case 'home': case 'reminders': case 'rules': case 'social': case 'vault': case 'knowledge': return null;
+      case 'versions': case 'dupes': case 'batches': case 'home': case 'reminders': case 'rules': case 'social': case 'vault': case 'knowledge': case 'worklog': return null;
       default: return base;
     }
   }, [nav, filters, state?.smartFolders]);
@@ -138,6 +141,7 @@ export function App() {
   // Background thumbnails.
   const refreshRef = useRef(refreshAll);
   refreshRef.current = refreshAll;
+  const navEvtRef = useRef<(e: any) => void>(() => {});
   const kickThumbs = useCallback(() => {
     void runThumbWorker(() => void refreshRef.current());
   }, []);
@@ -180,7 +184,7 @@ export function App() {
       }
       if (e.type === 'reminders' || e.type === 'kb-changed') later();
       if (e.type === 'notified') toast(`到期提醒 · ${String(e.body).replace(/\n/g, ' · ')}`, 'info');
-      if (e.type === 'navigate' && e.view === 'reminders') setNav({ kind: 'reminders' });
+      if (e.type === 'navigate') navEvtRef.current(e);
       if (e.type === 'content-progress') {
         setContent(e as ContentStatus);
         if (e.total && e.done >= e.total) later();
@@ -325,6 +329,31 @@ export function App() {
     settings: () => setModal({ type: 'settings', tab: 'ai' }),
   };
 
+  navEvtRef.current = (e: any) => {
+    setModal(null);
+    if (e.view === 'reminders') setNav({ kind: 'reminders' });
+    else if (e.view === 'inbox') go({ kind: 'inbox' });
+    else if (e.view === 'worklog') go({ kind: 'worklog' });
+    else if (e.view === 'all') go({ kind: 'all' });
+    else if (e.view === 'knowledge') openKb({ entryId: e.entryId, tab: e.tab });
+    else if (e.view === 'file' && e.fileId) {
+      if (e.fileName) jumpToFile(Number(e.fileId), String(e.fileName));
+      else {
+        void api.getFile(Number(e.fileId)).then((d) => {
+          if (d?.file) jumpToFile(d.file.id, d.file.name);
+        });
+      }
+    } else if (e.view === 'settings') setModal({ type: 'settings', tab: e.tab ?? 'general' });
+    else if (e.view === 'onboarding') setModal({ type: 'onboarding' });
+  };
+
+  const handleHomeGo = (n: HomeGo) => {
+    if (n.kind === 'knowledge') openKb({ tab: n.tab, state: n.state });
+    else if (n.kind === 'onboarding') setModal({ type: 'onboarding' });
+    else if (n.kind === 'settings') setModal({ type: 'settings', tab: n.tab ?? 'general' });
+    else go(n as Nav);
+  };
+
   const ids = [...selected];
   const batchIds = ids.length ? ids : focusId !== null ? [focusId] : [];
   const fieldsShown: FieldDef[] = useMemo(() => {
@@ -398,6 +427,7 @@ export function App() {
           </div>
           <div className="side-title">工作台</div>
           <div className="side-group">
+            <SideItem icon="clock" label="工作日志" on={nav.kind === 'worklog'} onClick={() => go({ kind: 'worklog' })} testid="nav-worklog" />
             <SideItem icon="book" label="知识库" count={state.kb.attention + state.kb.drafts || state.kb.total} badge={state.kb.attention + state.kb.drafts > 0} on={nav.kind === 'knowledge'} onClick={() => openKb()} testid="nav-knowledge" title={state.kb.attention ? `知识库（${state.kb.attention} 条可能过期或出处缺失）` : '知识库'} />
             <SideItem icon="bell" label="到期提醒" count={state.reminderBadge} badge={state.reminderBadge > 0} on={nav.kind === 'reminders'} onClick={() => go({ kind: 'reminders' })} testid="nav-reminders" />
             <SideItem icon="wand" label="自动规则" count={state.queueCount} badge={state.queueCount > 0} on={nav.kind === 'rules'} onClick={() => go({ kind: 'rules' })} testid="nav-rules" />
@@ -530,7 +560,7 @@ export function App() {
                 </div>
               )}
               {rows.length === 0 && !loading ? (
-                <EmptyState nav={nav} state={state} filtered={!!(filters.q || filters.kind || filters.dateFrom || filters.dateTo || filters.tags.length || filters.fieldFilters.length)} onAdd={() => setModal({ type: 'add' })} />
+                <EmptyState nav={nav} state={state} filtered={!!(filters.q || filters.kind || filters.dateFrom || filters.dateTo || filters.tags.length || filters.fieldFilters.length)} onAdd={() => setModal({ type: 'add' })} onOnboarding={() => setModal({ type: 'onboarding' })} />
               ) : view === 'grid' ? (
                 <Grid rows={rows} selected={selected} focusId={focusId} onSelect={select} onOpen={(id) => attempt(() => api.openFile(id))} inbox={nav.kind === 'inbox'} q={filters.q}
                   onAccept={(id) => attempt(async () => { await api.acceptSuggestedCategory([id]); await api.acceptSuggestions([id]); await refreshAll(); })} />
@@ -543,9 +573,11 @@ export function App() {
           ) : nav.kind === 'dupes' ? (
             <DupesView onSelect={(id) => setFocusId(id)} />
           ) : nav.kind === 'home' && !state.roots.length ? (
-            <EmptyState nav={nav} state={state} filtered={false} onAdd={() => setModal({ type: 'add' })} />
+            <EmptyState nav={nav} state={state} filtered={false} onAdd={() => setModal({ type: 'add' })} onOnboarding={() => setModal({ type: 'onboarding' })} />
           ) : nav.kind === 'home' ? (
-            <HomeView state={state} dataVersion={dataVersion} go={(n: HomeGo) => (n.kind === 'knowledge' ? openKb({ tab: n.tab, state: n.state }) : go(n as Nav))} onSelect={(id) => setFocusId(id)} onOrganizeQueue={() => setModal({ type: 'organize', fromQueue: true })} onTriage={() => setTriage(true)} />
+            <HomeView state={state} dataVersion={dataVersion} go={handleHomeGo} onSelect={(id) => setFocusId(id)} onOrganizeQueue={() => setModal({ type: 'organize', fromQueue: true })} onTriage={() => setTriage(true)} />
+          ) : nav.kind === 'worklog' ? (
+            <WorkLogView state={state} dataVersion={dataVersion} onSelectFile={(id) => setFocusId(id)} onJumpToFile={jumpToFile} />
           ) : nav.kind === 'reminders' ? (
             <RemindersView dataVersion={dataVersion} onSelect={(id) => setFocusId(id)} onChanged={refreshAll} />
           ) : nav.kind === 'rules' ? (
@@ -575,6 +607,7 @@ export function App() {
       {modal?.type === 'settings' && <SettingsModal state={state} initialTab={modal.tab} onClose={() => setModal(null)} onChanged={refreshAll} />}
       {modal?.type === 'organize' && <OrganizeModal state={state} initialRoot={modal.rootId} fromQueue={modal.fromQueue} onClose={() => setModal(null)} onDone={refreshAll} />}
       {modal?.type === 'add' && <AddFolderModal initialPath={modal.path} onClose={() => setModal(null)} onAdded={() => { if (nav.kind === 'home') go({ kind: 'inbox' }); void refreshAll(); }} />}
+      {modal?.type === 'onboarding' && <OnboardingModal state={state} onClose={() => setModal(null)} onDone={() => { setModal(null); if (nav.kind === 'home') go({ kind: 'home' }); void refreshAll(); }} />}
       {modal?.type === 'batchField' && <BatchFieldModal state={state} ids={batchIds} onClose={() => setModal(null)} onDone={refreshAll} />}
       {triage && <TriageOverlay state={state} onClose={() => { setTriage(false); void refreshAll(); }} onChanged={() => void loadState()} />}
       {qlId !== null && rows.some((r) => r.id === qlId) && (
@@ -635,14 +668,17 @@ function SideItem({ icon, dot, label, count, on, onClick, strong, badge, tag, ta
   );
 }
 
-function EmptyState({ nav, state, filtered, onAdd }: { nav: Nav; state: AppState; filtered: boolean; onAdd: () => void }) {
+function EmptyState({ nav, state, filtered, onAdd, onOnboarding }: { nav: Nav; state: AppState; filtered: boolean; onAdd: () => void; onOnboarding: () => void }) {
   if (!state.roots.length) {
     return (
       <div className="empty-state big">
         <div className="empty-logo">素</div>
         <h2>欢迎使用素库</h2>
         <p>先关联一个文件夹：素库会给里面的文件建索引、生成缩略图、按类别归好，原文件不搬动也不复制。</p>
-        <button className="btn btn-primary" onClick={onAdd}><Icon name="folderPlus" size={15} /> 关联文件夹</button>
+        <div className="row gap center">
+          <button className="btn btn-primary" onClick={onAdd}><Icon name="folderPlus" size={15} /> 关联文件夹</button>
+          <button className="btn" onClick={onOnboarding} data-testid="onboarding-open"><Icon name="wand" size={15} /> 十分钟快速理好</button>
+        </div>
         <p className="muted small">也可以直接把文件夹从资源管理器拖进窗口。</p>
       </div>
     );

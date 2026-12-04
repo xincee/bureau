@@ -30,6 +30,13 @@ export interface AppConfig {
   ai?: AiConfig;
   /** Interface theme (look only). Missing = the build default. */
   theme?: ThemeId;
+  /** v0.5: desktop entry (global quick search & tray behavior). */
+  quickSearchEnabled?: boolean;
+  quickSearchShortcut?: string;
+  minimizeToTray?: boolean;
+  /** v0.5: 10-minute first-run onboarding state. */
+  onboardingCompleted?: boolean;
+  onboardingTemplate?: string;
 }
 
 export interface TriageKey {
@@ -58,6 +65,10 @@ export function defaultConfig(): AppConfig {
     vaultClipboardSeconds: 30,
     notifyReminders: true,
     theme: BUILD_DEFAULT_THEME,
+    quickSearchEnabled: true,
+    quickSearchShortcut: 'Alt+Space',
+    minimizeToTray: true,
+    onboardingCompleted: false,
   };
 }
 
