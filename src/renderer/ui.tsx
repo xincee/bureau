@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 const PATHS: Record<string, string> = {
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm9 16-4.3-4.3',
@@ -35,6 +35,30 @@ const PATHS: Record<string, string> = {
   drive: 'M3 14h18v5H3zm0 0 3-9h12l3 9M7 17h.01',
   home: 'M4 11 12 4l8 7v9h-5v-6H9v6H4z',
   book: 'M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zm0 13a3 3 0 0 1 3-3h10M9 8h5',
+  board: 'M3 4h18v16H3zM7 8h4v3H7zm6 0h4v6h-4zM7 14h4v2H7m4-6.5h2',
+  note: 'M5 4h14v11l-5 5H5zm9 16v-5h5',
+  review: 'M9 11l2 2 4-4m5 2a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
+  diff: 'M7 3v12m0 0-3-3m3 3 3-3M17 21V9m0 0-3 3m3-3 3 3',
+  command: 'M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z',
+  word: 'M5 3h10l4 4v14H5zM8 10l1.5 6L11 12l1.5 4L14 10',
+  text: 'M5 6V4h14v2M12 4v16m-3 0h6',
+  frame: 'M4 7V4h3m10 0h3v3m0 10v3h-3M7 20H4v-3M8 8h8v8H8z',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  hand: 'M8 13V5.5a1.5 1.5 0 0 1 3 0V12m0-7.5a1.5 1.5 0 0 1 3 0V12m0-5.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L3 14.5a1.5 1.5 0 0 1 2.5-1.6L8 15',
+  pointer: 'M5 3l14 8-6 2-3 6z',
+  archive: 'M3 4h18v4H3zm2 4v12h14V8M10 12h4',
+  undoArrow: 'M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
+  redo: 'M15 14l5-5-5-5m5 5H9a5 5 0 0 0 0 10h3',
+  fit: 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
+  zoomIn: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm9 16-4.3-4.3M11 8v6m-3-3h6',
+  zoomOut: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm9 16-4.3-4.3M8 11h6',
+  alignLeft: 'M4 3v18M8 7h10v4H8zm0 6h6v4H8z',
+  alignTop: 'M3 4h18M7 8v10h4V8zm6 0v6h4V8z',
+  alignCx: 'M12 3v18M7 7h10v4H7zm2 6h6v4H9z',
+  alignCy: 'M3 12h18M7 7v10h4V7zm6 2v6h4V9z',
+  distH: 'M4 3v18m16-18v18M9 8h6v8H9z',
+  distV: 'M3 4h18M3 20h18M8 9v6h8V9z',
+  ai: 'M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8zM18.5 14l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z',
 };
 
 export function Icon({ name, size = 16, className = '' }: { name: keyof typeof PATHS | string; size?: number; className?: string }) {
@@ -215,4 +239,74 @@ export const CATEGORY_COLORS: Record<string, string> = {
 };
 export function catColor(c: string | null | undefined) {
   return (c && CATEGORY_COLORS[c]) || 'var(--cat-other)';
+}
+
+const CONF_TEXT: Record<string, string> = { high: '高', medium: '中', low: '低' };
+/** Confidence badge (高/中/低) with the reasons as tooltip. */
+export function ConfBadge({ c, why, label = true }: { c: 'high' | 'medium' | 'low' | null | undefined; why?: string[]; label?: boolean }) {
+  if (!c) return null;
+  return (
+    <span className={`conf conf-${c}`} title={`${label ? '把握程度：' : ''}${CONF_TEXT[c]}${why?.length ? `\n依据：${why.join('；')}` : ''}`} data-testid="conf-badge">
+      {label ? '把握' : ''}{CONF_TEXT[c]}
+    </span>
+  );
+}
+
+/** Small right-click menu. */
+export interface MenuItem { label: string; onClick: () => void; disabled?: boolean; testid?: string; sep?: boolean }
+let menuSetter: ((m: { x: number; y: number; items: MenuItem[] } | null) => void) | null = null;
+export function openContextMenu(e: { clientX: number; clientY: number; preventDefault: () => void }, items: MenuItem[]) {
+  e.preventDefault();
+  menuSetter?.({ x: e.clientX, y: e.clientY, items });
+}
+export function ContextMenuHost() {
+  const [m, setM] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  useEffect(() => {
+    menuSetter = setM;
+    const close = () => setM(null);
+    window.addEventListener('mousedown', close);
+    window.addEventListener('blur', close);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setM(null);
+    window.addEventListener('keydown', key);
+    return () => {
+      menuSetter = null;
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('blur', close);
+      window.removeEventListener('keydown', key);
+    };
+  }, []);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.right > window.innerWidth - 8) el.style.left = `${Math.max(8, window.innerWidth - 8 - r.width)}px`;
+    if (r.bottom > window.innerHeight - 8) el.style.top = `${Math.max(8, window.innerHeight - 8 - r.height)}px`;
+  }, [m]);
+  if (!m) return null;
+  const x = Math.min(m.x, window.innerWidth - 220);
+  const y = Math.min(m.y, window.innerHeight - m.items.length * 32 - 16);
+  return (
+    <div className="ctx-menu" ref={box} style={{ left: x, top: y }} onMouseDown={(e) => e.stopPropagation()} data-testid="ctx-menu">
+      {m.items.map((it, i) => (it.sep ? <div key={i} className="ctx-sep" /> : (
+        <button key={i} disabled={it.disabled} data-testid={it.testid} onClick={() => { setM(null); it.onClick(); }}>{it.label}</button>
+      )))}
+    </div>
+  );
+}
+
+/** 「加入知识库」 from an AI result — the app opens the knowledge editor filled in from this text and these files. */
+export interface KbFromAi { text: string; fileIds: number[]; question?: string; quote?: string; from?: string }
+export function kbFromAi(detail: KbFromAi) {
+  window.dispatchEvent(new CustomEvent('suku-kb-from-ai', { detail }));
+}
+
+/** Show a file in the library (all files, filtered to its name, selected, detail open). Handled by App. */
+export function revealFile(id: number) {
+  window.dispatchEvent(new CustomEvent('suku-reveal', { detail: id }));
+}
+
+/** Something changed outside the usual callbacks: App refreshes counts and lists. */
+export function notifyDataChanged() {
+  window.dispatchEvent(new Event('suku-data-changed'));
 }

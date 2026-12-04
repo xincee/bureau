@@ -132,3 +132,23 @@
 .kb-ref-q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-file-actions { margin-top: 8px; flex-wrap: wrap; }
 .kb-dash-warn { color: var(--warn); font-weight: 600; }
+
+/* ---- 画布 ↔ 知识库 (only :root variables, like the rest of this file) ---- */
+.pb-knowledge { cursor: pointer; }
+.pb-kb { width: 100%; height: 100%; display: flex; flex-direction: column; gap: 5px; padding: 9px 11px 10px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--primary); border-radius: var(--radius); box-shadow: var(--shadow); }
+.pb-kb-head { display: flex; align-items: center; gap: 5px; flex: none; min-width: 0; overflow: hidden; color: var(--primary); }
+.pb-kb-head .kb-pill { flex: none; }
+.pb-kb-tag { font-size: 11.5px; font-weight: 600; margin-right: 2px; flex: none; }
+.pb-kb-q { flex: none; font-weight: 600; font-size: 13.5px; line-height: 1.4; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.pb-kb-a { flex: 1; min-height: 0; font-size: 12.5px; line-height: 1.5; color: color-mix(in srgb, var(--text) 78%, var(--muted)); white-space: pre-wrap; word-break: break-word; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, black calc(100% - 18px), transparent); }
+.pb-kb.dead { border-style: dashed; border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); border-left-style: solid; border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 4%, var(--panel)); box-shadow: none; }
+.pb-kb.dead .pb-kb-head { color: var(--danger); }
+.pb-kb.dead .pb-kb-q { color: var(--muted); text-decoration: line-through; }
+.pb-kbmark { position: absolute; top: -9px; right: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 3px; padding: 0 7px; height: 18px; border-radius: 9px; font-size: 11px; font-weight: 600; line-height: 18px; background: var(--primary); color: var(--panel); box-shadow: var(--shadow); pointer-events: none; }
+/* A file card clips what sticks out of it: its mark sits inside, on the corner of the thumbnail. */
+.pb-file > .pb-kbmark { top: 6px; right: 6px; }
+.pb-kb-row { align-items: flex-start; border-left: 3px solid var(--primary); }
+.pb-kb-row .pb-fname { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.kb-boards { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 14px; font-size: 12.5px; color: var(--muted); }
+.review-kb { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.kb-peek .kb-detail { padding: 0; border: 0; box-shadow: none; max-height: none; overflow: visible; }

@@ -404,6 +404,10 @@ export function saveEntry(store: Store, input: KbEntryInput, now = Date.now()): 
 
 export function deleteEntry(store: Store, id: number) {
   store.transaction(() => {
+    // Canvas: knowledge cards of this entry stay as dead cards that keep the question; cards the entry was made
+    // from lose their 「已入知识库」 mark (they can be added again).
+    store.db.run("UPDATE project_items SET text = COALESCE((SELECT question FROM kb_entries WHERE id = ?), text), kb_id = NULL WHERE kb_id = ? AND type = 'knowledge'", [id, id]);
+    store.db.run('UPDATE project_items SET kb_id = NULL WHERE kb_id = ?', [id]);
     store.db.run('DELETE FROM kb_sources WHERE entry_id = ?', [id]);
     store.db.run('DELETE FROM kb_tags WHERE entry_id = ?', [id]);
     store.db.run('DELETE FROM kb_entries WHERE id = ?', [id]);

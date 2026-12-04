@@ -2,6 +2,16 @@
 // Keys are the heading's own text (icons, counters in brackets and nested buttons are ignored).
 
 const EXACT: Record<string, string> = {
+  // project board / canvas
+  看板: 'BOARD',
+  项目: 'PROJECTS',
+  新建项目: 'NEW PROJECT',
+  '导出项目为 Word': 'EXPORT',
+  'AI 服务': 'AI SERVICE',
+  'API Key': 'CREDENTIAL',
+  把这个项目的材料放到画布上: 'EMPTY CANVAS',
+  工作日志: 'WORK LOG',
+  十分钟理好: 'ONBOARDING',
   // main views
   首页: 'DASHBOARD',
   收件箱: 'INBOX',
@@ -90,6 +100,7 @@ const EXACT: Record<string, string> = {
   已发: 'PUBLISHED',
   // knowledge base
   知识库: 'KNOWLEDGE',
+  知识: 'ENTRY',
   知识库还是空的: 'EMPTY',
   新建知识: 'NEW ENTRY',
   编辑知识: 'EDIT ENTRY',
@@ -106,6 +117,7 @@ const EXACT: Record<string, string> = {
 
 /** Headings whose text starts with one of these (longer titles with a name or number after them). */
 const PREFIX: [string, string][] = [
+  ['问 AI', 'ASK AI'],
   ['未整理完', 'UNFINISHED'],
   ['整理记录', 'HISTORY'],
   ['编辑标签', 'EDIT TAG'],
@@ -122,7 +134,7 @@ const PREFIX: [string, string][] = [
 ];
 
 /** Elements that can carry an English label. */
-export const LABEL_SELECTOR = '.title-row h1, .page h2, .vault-lock h2, .empty-state h2, .empty-state h3, .triage-empty h2, .modal-title, .side-title, .dash-label, .dash-title, .settings-body h3, .detail h4, .rem-group h3, .entry h3, .result h3, .board-head b, .kb-sub';
+export const LABEL_SELECTOR = '.title-row h1, .page h2, .project-title, .pb-empty h3, .vault-lock h2, .empty-state h2, .empty-state h3, .triage-empty h2, .modal-title, .side-title, .dash-label, .dash-title, .settings-body h3, .detail h4, .rem-group h3, .entry h3, .result h3, .board-head b, .kb-sub';
 
 /** The element's own words: direct text only, without counters like （3） or (12). */
 export function ownText(el: Element): string {
@@ -143,6 +155,8 @@ export function englishLabelFor(el: Element): string | null {
   if (hit) return hit;
   // A file view named by the user (smart folder, folder, custom category).
   if (el.matches('.title-row h1')) return 'FILES';
+  // A project: its name is the user's. The label sits on the title row, beside the name (which may be cut short).
+  if (el.matches('.project-title')) return 'PROJECT';
   // 「引用它的知识 3」 keeps its words and counter in a child element.
   if (el.matches('.detail h4') && !ownText(el)) return labelForText((el.textContent ?? '').replace(/\d+/g, '').trim());
   return null;

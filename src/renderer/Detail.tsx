@@ -61,7 +61,11 @@ export function FieldInput({ field, value, onSave, compact = false }: { field: F
   }
 }
 
-export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, kb }: { id: number; state: AppState; onChanged: () => void; onSelect: (id: number) => void; dataVersion?: number; kb?: DetailKb }) {
+export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, onClose, onProject, onAddToProject, kb }: {
+  id: number; state: AppState; onChanged: () => void; onSelect: (id: number) => void; dataVersion?: number;
+  onClose?: () => void; onProject?: (projectId: number, itemId?: string) => void; onAddToProject?: (e: React.MouseEvent, fileId: number) => void;
+  kb?: DetailKb;
+}) {
   const [d, setD] = useState<FileDetail | null>(null);
   const [tagInput, setTagInput] = useState('');
   const [note, setNote] = useState('');
@@ -99,7 +103,7 @@ export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, kb }: 
         )}
       </div>
       <div className="detail-body">
-        <div className="detail-name" title={f.name}>{f.name}</div>
+        <div className="row center"><div className="detail-name grow" title={f.name}>{f.name}</div>{onClose && <button className="icon-btn" title="关闭详情" onClick={onClose} data-testid="detail-close"><Icon name="x" size={14} /></button>}</div>
         {offline ? (
           <div className="notice warn">
             <Icon name="offline" size={14} /> 原文件不可访问（磁盘未连接或已被移走）。原片位置：<span className="path">{f.path}</span>
@@ -214,6 +218,15 @@ export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, kb }: 
               );
             })}
           </div>
+        </section>
+
+        <section data-testid="detail-projects">
+          <h4><Icon name="board" size={14} /> 所在项目{onAddToProject && <button className="link" onClick={(e) => onAddToProject(e, f.id)} data-testid="detail-add-project">+ 加到项目</button>}</h4>
+          {(d.projects ?? []).length === 0 ? <div className="muted small">还没有放进任何项目。</div> : (
+            <div className="tags">{d.projects.map((p) => (
+              <button key={p.id} className="chip" onClick={() => onProject?.(p.id, p.itemId)} data-testid="detail-project-chip">{p.name}{p.status === 'archived' ? '（已归档）' : ''}</button>
+            ))}</div>
+          )}
         </section>
 
         <DetailExtras f={f} state={state} dataVersion={dataVersion} onChanged={changed} />

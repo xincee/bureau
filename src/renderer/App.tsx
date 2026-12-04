@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type AppState, type ContentStatus, type FileRow, type QueryFilter, type FieldDef, type UnfinishedKind } from './api';
+import { api, type AppState, type ContentStatus, type FileRow, type KbEntry, type ProjectHit, type ProjectRec, type QueryFilter, type FieldDef, type UnfinishedKind } from './api';
 import { Detail } from './Detail';
 import { HomeView, UNFINISHED_LABEL, type HomeGo } from './Home';
-import { AiDraftModal, KbEditor, KnowledgeView, type KbDraftInit, type KbEditInit, type KbFocus } from './Knowledge';
+import { AiDraftModal, EntryView, KbEditor, KnowledgeView, type KbDraftInit, type KbEditInit, type KbFocus } from './Knowledge';
 import { QuickLook } from './QuickLook';
 import { RemindersView } from './Reminders';
 import { RulesView } from './Rules';
@@ -18,12 +18,15 @@ import { AddFolderModal, BatchFieldModal, DupesView, VersionsView } from './View
 import { FileAiModal } from './FileAiModal';
 import { WorkLogView } from './WorkLog';
 import { OnboardingModal } from './Onboarding';
-import { attempt, catColor, ConfirmHost, Icon, promptDialog, PromptHost, toast, Toasts } from './ui';
+import { addToProjectItems, ProjectView } from './Projects';
+import { canDrop, idsFromDrop, kbIdsFromDrop } from './dnd';
+import { attempt, catColor, ConfirmHost, ContextMenuHost, Icon, Modal, openContextMenu, promptDialog, PromptHost, toast, Toasts, type KbFromAi, type MenuItem } from './ui';
 
 type Nav =
   | { kind: 'all' } | { kind: 'inbox' } | { kind: 'category'; value: string } | { kind: 'uncategorized' } | { kind: 'favorites' } | { kind: 'recent' }
   | { kind: 'smart'; id: number } | { kind: 'root'; id: number } | { kind: 'versions' } | { kind: 'dupes' } | { kind: 'batches' }
-  | { kind: 'home' } | { kind: 'unfinished'; value: UnfinishedKind } | { kind: 'reminders' } | { kind: 'rules' } | { kind: 'social' } | { kind: 'vault' } | { kind: 'knowledge' } | { kind: 'worklog' };
+  | { kind: 'home' } | { kind: 'unfinished'; value: UnfinishedKind } | { kind: 'reminders' } | { kind: 'rules' } | { kind: 'social' } | { kind: 'vault' }
+  | { kind: 'projects' } | { kind: 'project'; id: number; item?: string } | { kind: 'knowledge' } | { kind: 'worklog' };
 
 interface Filters {
   q: string;
@@ -58,6 +61,8 @@ function navTitle(nav: Nav, state: AppState | null): string {
     case 'rules': return '自动规则';
     case 'social': return '社媒素材';
     case 'vault': return '密码保险箱';
+    case 'projects': return '看板';
+    case 'project': return state?.projects.find((p) => p.id === nav.id)?.name ?? '项目';
     case 'knowledge': return '知识库';
     case 'worklog': return '工作日志';
   }
@@ -65,6 +70,8 @@ function navTitle(nav: Nav, state: AppState | null): string {
 
 export function App() {
   const [state, setState] = useState<AppState | null>(null);
+  const stateRef = useRef<AppState | null>(null);
+  stateRef.current = state;
   const [nav, setNav] = useState<Nav>({ kind: 'home' });
   const [filters, setFilters] = useState<Filters>(EMPTY);
   const [rows, setRows] = useState<FileRow[]>([]);
@@ -73,6 +80,10 @@ export function App() {
   const [anchor, setAnchor] = useState<number | null>(null);
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [modal, setModal] = useState<null | { type: 'settings'; tab?: any } | { type: 'organize'; rootId?: number; fromQueue?: boolean } | { type: 'add'; path?: string } | { type: 'batchField' } | { type: 'onboarding' } | { type: 'fileai'; ids: number[] }>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [archived, setArchived] = useState<ProjectRec[]>([]);
+  const [projectHits, setProjectHits] = useState<ProjectHit[]>([]);
+  const [dropProject, setDropProject] = useState<number | null>(null);
   const [triage, setTriage] = useState(false);
   const [qlId, setQlId] = useState<number | null>(null);
   const [content, setContent] = useState<ContentStatus | null>(null);
@@ -81,6 +92,7 @@ export function App() {
   const [fieldDraft, setFieldDraft] = useState<{ fieldId: number; op: string; value: string }>({ fieldId: 0, op: 'eq', value: '' });
   const [kbFocus, setKbFocus] = useState<KbFocus>({ seq: 0 });
   const [kbEdit, setKbEdit] = useState<KbEditInit | null>(null);
+  const [kbPeek, setKbPeek] = useState<number | null>(null);
   const [kbDraft, setKbDraft] = useState<KbDraftInit | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const qSeq = useRef(0);
@@ -105,7 +117,7 @@ export function App() {
         const sf = state.smartFolders.find((s) => s.id === nav.id);
         return { ...(sf?.filter ?? {}), ...base, category: sf?.filter.category, view: sf?.filter.view, rootId: sf?.filter.rootId };
       }
-      case 'versions': case 'dupes': case 'batches': case 'home': case 'reminders': case 'rules': case 'social': case 'vault': case 'knowledge': case 'worklog': return null;
+      case 'versions': case 'dupes': case 'batches': case 'home': case 'reminders': case 'rules': case 'social': case 'vault': case 'projects': case 'project': case 'knowledge': case 'worklog': return null;
       default: return base;
     }
   }, [nav, filters, state?.smartFolders]);
@@ -121,11 +133,13 @@ export function App() {
   }, [query]);
 
   const [dataVersion, setDataVersion] = useState(0);
+  const refreshAllRef = useRef<() => void>(() => undefined);
   const refreshAll = useCallback(async () => {
     await loadState();
     await refresh();
     setDataVersion((v) => v + 1);
   }, [loadState, refresh]);
+  refreshAllRef.current = () => void refreshAll();
 
   useEffect(() => {
     void loadState();
@@ -196,6 +210,14 @@ export function App() {
   useEffect(() => {
     void api.contentStatus().then(setContent);
   }, []);
+  useEffect(() => {
+    if (!filters.q.trim()) return setProjectHits([]);
+    const t = setTimeout(() => void api.searchProjects(filters.q).then(setProjectHits), 200);
+    return () => clearTimeout(t);
+  }, [filters.q, dataVersion]);
+  useEffect(() => {
+    if (showArchived) void api.listProjects(true).then(setArchived);
+  }, [showArchived, dataVersion, state?.archivedProjects]);
 
   // Keep focus valid.
   useEffect(() => {
@@ -246,7 +268,7 @@ export function App() {
         setSelected(new Set(rows.map((r) => r.id)));
         return;
       }
-      if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (query && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         toast('素库不会删除文件。如需删除，请在资源管理器里操作。', 'info');
         return;
@@ -298,9 +320,43 @@ export function App() {
     };
   }, []);
 
+  const revealRef = useRef<(id: number) => void>(() => undefined);
+  revealRef.current = (id: number) => {
+    void api.getFile(id).then((d) => {
+      if (!d) return;
+      setModal(null);
+      setNav({ kind: 'all' });
+      setFilters({ ...EMPTY, q: d.file.name, allVersions: true });
+      setSelected(new Set([id]));
+      setFocusId(id);
+    });
+  };
+  useEffect(() => {
+    const on = () => refreshAllRef.current();
+    window.addEventListener('suku-data-changed', on);
+    return () => window.removeEventListener('suku-data-changed', on);
+  }, []);
+  useEffect(() => {
+    const on = (e: Event) => revealRef.current(Number((e as CustomEvent).detail));
+    window.addEventListener('suku-reveal', on);
+    return () => window.removeEventListener('suku-reveal', on);
+  }, []);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail as KbFromAi;
+      void api.kbFromText(d.text, d.fileIds, { question: d.question, quote: d.quote }).then(
+        (pre) => setKbEdit({ prefill: { ...pre, from: d.from ?? 'AI 结果' }, stay: true }),
+        (err) => toast(String(err?.message ?? err), 'error'),
+      );
+    };
+    window.addEventListener('suku-kb-from-ai', on);
+    return () => window.removeEventListener('suku-kb-from-ai', on);
+  }, []);
+
   const go = (n: Nav) => {
     setNav(n);
     setSelected(new Set());
+    if (n.kind === 'project' && !n.item) setFocusId(null);
     if (n.kind === 'smart') {
       const sf = state?.smartFolders.find((s) => s.id === n.id);
       if (sf) setFilters({ ...EMPTY, q: sf.filter.q ?? '', kind: sf.filter.kind ?? '', dateFrom: sf.filter.dateFrom ?? '', dateTo: sf.filter.dateTo ?? '', tags: sf.filter.tags ?? [], fieldFilters: sf.filter.fieldFilters ?? [], sort: sf.filter.sort ?? 'mtime_desc', allVersions: !!sf.filter.allVersions });
@@ -323,11 +379,40 @@ export function App() {
     setAnchor(id);
     setFocusId(id);
   };
+  const kbToProject = async (pid: number, entryIds: number[]) => {
+    const r = await attempt(() => api.kbAddToProject(pid, entryIds));
+    if (!r) return;
+    const name = stateRef.current?.projects.find((p) => p.id === pid)?.name ?? '项目';
+    toast(r.added ? `已放到「${name}」的画布上` : `这条知识已经在「${name}」的画布上了`, r.added ? 'ok' : 'info');
+    await refreshAll();
+    setKbPeek(null);
+    const item = r.itemIds[0] ?? (await api.projectsForEntry(entryIds[0])).find((x) => x.id === pid)?.itemId;
+    go({ kind: 'project', id: pid, item });
+  };
   const kbAct = {
-    openFile: jumpToFile,
+    openFile: (id: number, name: string) => { setKbPeek(null); jumpToFile(id, name); },
     edit: (init: KbEditInit) => setKbEdit(init),
     aiDraft: (init: KbDraftInit) => setKbDraft(init),
     settings: () => setModal({ type: 'settings', tab: 'ai' }),
+    toProject: (e: React.MouseEvent, entryIds: number[]) => {
+      const st = stateRef.current;
+      if (!st) return;
+      openContextMenu(e, [
+        ...st.projects.slice(0, 12).map((p) => ({ label: `放到「${p.name}」的画布`, testid: 'kb-to-project', onClick: () => void kbToProject(p.id, entryIds) })),
+        ...(st.projects.length ? [{ label: '', sep: true, onClick: () => {} }] : []),
+        { label: '新建项目并放上去…', testid: 'kb-to-new-project', onClick: async () => {
+          const name = await promptDialog('新建项目，放上这条知识', '项目名称（例如：RY26-0835 沙特订单、2027 迪拜展、某客户）');
+          if (!name) return;
+          const p = await attempt(() => api.createProject(name, '', []), `已新建项目「${name}」`);
+          if (p) await kbToProject(p.id, entryIds);
+        } },
+      ]);
+    },
+    openProject: (pid: number, item?: string) => { setKbPeek(null); go({ kind: 'project', id: pid, item }); },
+  };
+  const boardKb = {
+    create: (prefill: NonNullable<KbEditInit['prefill']>, onSaved: (e: KbEntry) => void) => setKbEdit({ prefill, onSaved, stay: true }),
+    open: (entryId: number) => setKbPeek(entryId),
   };
 
   navEvtRef.current = (e: any) => {
@@ -336,6 +421,7 @@ export function App() {
     else if (e.view === 'inbox') go({ kind: 'inbox' });
     else if (e.view === 'worklog') go({ kind: 'worklog' });
     else if (e.view === 'all') go({ kind: 'all' });
+    else if (e.view === 'project' && e.projectId) go({ kind: 'project', id: Number(e.projectId), item: e.item });
     else if (e.view === 'knowledge') openKb({ entryId: e.entryId, tab: e.tab });
     else if (e.view === 'file' && e.fileId) {
       if (e.fileName) jumpToFile(Number(e.fileId), String(e.fileName));
@@ -365,6 +451,64 @@ export function App() {
 
   if (!state) return <div className="boot">素库 正在启动…</div>;
 
+  const newProject = async (fileIds: number[] = []) => {
+    const name = await promptDialog(fileIds.length ? `新建项目，放入 ${fileIds.length} 个文件` : '新建项目', '项目名称（例如：RY26-0835 沙特订单、2027 迪拜展、某客户）');
+    if (!name) return;
+    const p = await attempt(() => api.createProject(name, '', fileIds), `已新建项目「${name}」`);
+    if (p) {
+      await refreshAll();
+      go({ kind: 'project', id: p.id });
+    }
+  };
+  const openProjectsNav = () => {
+    if (state.projects.length > 0) go({ kind: 'project', id: state.projects[0].id });
+    else go({ kind: 'projects' });
+  };
+  const fileById = (id: number) => rows.find((r) => r.id === id);
+  const fileMenu = (id: number, e: React.MouseEvent) => {
+    const f = fileById(id);
+    if (!f) return;
+    const multi = selected.has(id) && selected.size > 1 ? [...selected] : [id];
+    if (!selected.has(id)) {
+      setSelected(new Set([id]));
+      setAnchor(id);
+    }
+    setFocusId(id);
+    const items: MenuItem[] = [
+      { label: '打开', disabled: !f.rootOnline, onClick: () => attempt(() => api.openFile(id)) },
+      { label: '在资源管理器中显示', disabled: !f.rootOnline, onClick: () => attempt(() => api.showInFolder(id)) },
+      { label: '预览（空格）', onClick: () => setQlId(id) },
+      { label: '', sep: true, onClick: () => {} },
+      ...addToProjectItems(state, multi, () => void refreshAll(), (pid) => go({ kind: 'project', id: pid })).map((x) => ({ ...x, label: multi.length > 1 ? `${x.label}（${multi.length} 个）` : x.label })),
+    ];
+    openContextMenu(e, items);
+  };
+  const dropOn = (pid: number) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!canDrop(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDropProject(pid);
+    },
+    onDragLeave: () => setDropProject(null),
+    onDrop: async (e: React.DragEvent) => {
+      if (!canDrop(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDropProject(null);
+      const kbIds = kbIdsFromDrop(e);
+      if (kbIds.length) return void kbToProject(pid, kbIds);
+      const r = await idsFromDrop(e);
+      if (!r.ids.length) return toast('这些文件不在素库里，先关联它们所在的文件夹', 'info');
+      const name = state.projects.find((p) => p.id === pid)?.name ?? '';
+      const res = await attempt(() => api.addToProject(pid, r.ids));
+      if (res) {
+        toast(res.added ? `已加到项目「${name}」：${res.added} 个文件` : `已经在「${name}」里了`, res.added ? 'ok' : 'info');
+        await refreshAll();
+      }
+    },
+  });
+
   const c = state.counts;
   const isFileView = !!query;
   const scanText = Object.values(scanning)[0];
@@ -388,7 +532,10 @@ export function App() {
             ref={searchRef}
             placeholder="搜索文件名、路径、标签、字段、备注…（Ctrl+F）  例：装车 沙特 11月"
             value={filters.q}
-            onChange={(e) => setFilters({ ...filters, q: e.target.value })}
+            onChange={(e) => {
+              setFilters({ ...filters, q: e.target.value });
+              if (e.target.value.trim() && !isFileView) setNav({ kind: 'all' });
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !isFileView) setNav({ kind: 'all' });
             }}
@@ -428,12 +575,26 @@ export function App() {
           </div>
           <div className="side-title">工作台</div>
           <div className="side-group">
+            <SideItem icon="board" label="看板" count={state.projects.length || undefined} on={nav.kind === 'projects' || nav.kind === 'project'} onClick={openProjectsNav} testid="nav-projects" />
             <SideItem icon="clock" label="工作日志" on={nav.kind === 'worklog'} onClick={() => go({ kind: 'worklog' })} testid="nav-worklog" />
             <SideItem icon="book" label="知识库" count={state.kb.attention + state.kb.drafts || state.kb.total} badge={state.kb.attention + state.kb.drafts > 0} on={nav.kind === 'knowledge'} onClick={() => openKb()} testid="nav-knowledge" title={state.kb.attention ? `知识库（${state.kb.attention} 条可能过期或出处缺失）` : '知识库'} />
             <SideItem icon="bell" label="到期提醒" count={state.reminderBadge} badge={state.reminderBadge > 0} on={nav.kind === 'reminders'} onClick={() => go({ kind: 'reminders' })} testid="nav-reminders" />
             <SideItem icon="wand" label="自动规则" count={state.queueCount} badge={state.queueCount > 0} on={nav.kind === 'rules'} onClick={() => go({ kind: 'rules' })} testid="nav-rules" />
             <SideItem icon="share" label="社媒素材" on={nav.kind === 'social'} onClick={() => go({ kind: 'social' })} testid="nav-social" />
             <SideItem icon="lock" label="密码保险箱" on={nav.kind === 'vault'} onClick={() => go({ kind: 'vault' })} testid="nav-vault" />
+          </div>
+          <div className="side-title side-title-row">项目 <button className="link" onClick={() => newProject()} data-testid="new-project" title="新建项目">+ 新建</button></div>
+          <div className="side-group" data-testid="side-projects">
+            {state.projects.map((p) => (
+              <div key={p.id} {...dropOn(p.id)} className={dropProject === p.id ? 'drop-hot' : ''}>
+                <SideItem icon="board" label={p.name} count={p.fileCount} on={nav.kind === 'project' && nav.id === p.id} onClick={() => go({ kind: 'project', id: p.id })} title={`${p.name}${p.description ? `\n${p.description}` : ''}\n可以把文件拖到这里加进项目`} testid="nav-project" />
+              </div>
+            ))}
+            {!state.projects.length && <div className="side-empty">把订单、展会、客户的材料放进一个项目画布</div>}
+            {state.archivedProjects > 0 && <button className="side-more" onClick={() => setShowArchived(!showArchived)} data-testid="show-archived">{showArchived ? '收起' : '已归档'}（{state.archivedProjects}）</button>}
+            {showArchived && archived.map((p) => (
+              <SideItem key={p.id} icon="archive" label={p.name} on={nav.kind === 'project' && nav.id === p.id} onClick={() => go({ kind: 'project', id: p.id })} tag="归档" testid="nav-project-archived" />
+            ))}
           </div>
           <div className="side-title">分类</div>
           <div className="side-group">
@@ -565,18 +726,30 @@ export function App() {
                   <button className="btn btn-sm" onClick={() => setModal({ type: 'batchField' })}>填字段</button>
                   <button className="btn btn-sm" onClick={() => attempt(async () => { await api.setFavorite(batchIds, true); await refreshAll(); }, '已收藏')}><Icon name="star" size={14} /> 收藏</button>
                   <button className="btn btn-sm" onClick={() => attempt(async () => { await api.createVersionGroup(batchIds); await refreshAll(); }, '已组成版本组（最新修改的为当前版）')}><Icon name="layers" size={14} /> 组成版本组</button>
+                  <button className="btn btn-sm" onClick={(e) => openContextMenu(e, addToProjectItems(state, batchIds, () => void refreshAll(), (pid) => go({ kind: 'project', id: pid })))} data-testid="batch-add-project"><Icon name="board" size={14} /> 加到项目</button>
                   <button className="btn btn-sm" onClick={() => setModal({ type: 'fileai', ids: batchIds })} data-testid="batch-ai-analyze"><Icon name="wand" size={14} /> AI 分析文件</button>
                   <div className="spacer" />
                   <button className="btn btn-sm btn-ghost" onClick={() => setSelected(new Set())}>取消选择</button>
                 </div>
               )}
+              {projectHits.length > 0 && (
+                <div className="project-hits" data-testid="project-hits">
+                  <span className="muted small">项目里也找到：</span>
+                  {projectHits.slice(0, 6).map((h) => (
+                    <button key={h.id} className="project-hit" onClick={() => go({ kind: 'project', id: h.id })} title={h.snippet} data-testid="project-hit">
+                      <Icon name="board" size={13} /> <b>{h.name}</b>{h.status === 'archived' && <span className="mini-badge off">已归档</span>}
+                      <span className="muted small">（{h.where.join('、')}）{h.snippet ? ` ${h.snippet}` : ''}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               {rows.length === 0 && !loading ? (
                 <EmptyState nav={nav} state={state} filtered={!!(filters.q || filters.kind || filters.dateFrom || filters.dateTo || filters.tags.length || filters.fieldFilters.length)} onAdd={() => setModal({ type: 'add' })} onOnboarding={() => setModal({ type: 'onboarding' })} />
               ) : view === 'grid' ? (
-                <Grid rows={rows} selected={selected} focusId={focusId} onSelect={select} onOpen={(id) => attempt(() => api.openFile(id))} inbox={nav.kind === 'inbox'} q={filters.q}
+                <Grid rows={rows} selected={selected} focusId={focusId} onSelect={select} onOpen={(id) => attempt(() => api.openFile(id))} inbox={nav.kind === 'inbox'} q={filters.q} onMenu={fileMenu}
                   onAccept={(id) => attempt(async () => { await api.acceptSuggestedCategory([id]); await api.acceptSuggestions([id]); await refreshAll(); })} />
               ) : (
-                <ListView rows={rows} fields={fieldsShown} selected={selected} focusId={focusId} onSelect={select} onOpen={(id) => attempt(() => api.openFile(id))} q={filters.q} />
+                <ListView rows={rows} fields={fieldsShown} selected={selected} focusId={focusId} onSelect={select} onOpen={(id) => attempt(() => api.openFile(id))} q={filters.q} onMenu={fileMenu} />
               )}
             </>
           ) : nav.kind === 'versions' ? (
@@ -586,7 +759,7 @@ export function App() {
           ) : nav.kind === 'home' && !state.roots.length ? (
             <EmptyState nav={nav} state={state} filtered={false} onAdd={() => setModal({ type: 'add' })} onOnboarding={() => setModal({ type: 'onboarding' })} />
           ) : nav.kind === 'home' ? (
-            <HomeView state={state} dataVersion={dataVersion} go={handleHomeGo} onSelect={(id) => setFocusId(id)} onOrganizeQueue={() => setModal({ type: 'organize', fromQueue: true })} onTriage={() => setTriage(true)} />
+            <HomeView state={state} dataVersion={dataVersion} go={handleHomeGo} onSelect={(id) => setFocusId(id)} onOrganizeQueue={() => setModal({ type: 'organize', fromQueue: true })} onTriage={() => setTriage(true)} onNewProject={() => newProject()} />
           ) : nav.kind === 'worklog' ? (
             <WorkLogView state={state} dataVersion={dataVersion} onSelectFile={(id) => setFocusId(id)} onJumpToFile={jumpToFile} />
           ) : nav.kind === 'reminders' ? (
@@ -595,6 +768,22 @@ export function App() {
             <RulesView state={state} dataVersion={dataVersion} onChanged={refreshAll} onSelect={(id) => setFocusId(id)} onOrganizeQueue={() => setModal({ type: 'organize', fromQueue: true })} />
           ) : nav.kind === 'social' ? (
             <SocialView state={state} dataVersion={dataVersion} onSelect={(id) => setFocusId(id)} onChanged={refreshAll} />
+          ) : nav.kind === 'projects' ? (
+            <div className="page" data-testid="projects-empty">
+              <div className="title-row">
+                <h1>看板</h1>
+                <div className="spacer" />
+                <button className="btn btn-primary" onClick={() => newProject()} data-testid="projects-hub-new"><Icon name="plus" size={14} /> 新建项目</button>
+              </div>
+              <div className="empty-state">
+                <Icon name="board" size={32} />
+                <h3>把这个项目的材料放到画布上</h3>
+                <p>为每个订单、展会或客户建一个画布，把相关文件、便签和知识摆在一起、连线理清，随时导出 Word。</p>
+                <button className="btn btn-primary" onClick={() => newProject()}>新建第一个项目</button>
+              </div>
+            </div>
+          ) : nav.kind === 'project' ? (
+            <ProjectView key={nav.id} projectId={nav.id} state={state} dataVersion={dataVersion} onChanged={() => void loadState()} onSelect={(id) => setFocusId(id)} onDeleted={() => { go({ kind: 'home' }); void refreshAll(); }} highlightItem={nav.item} kb={boardKb} />
           ) : nav.kind === 'knowledge' ? (
             <KnowledgeView state={state} dataVersion={dataVersion} focus={kbFocus} onChanged={refreshAll} act={kbAct} />
           ) : nav.kind === 'vault' ? (
@@ -604,7 +793,9 @@ export function App() {
           )}
         </section>
 
-        {focusId !== null && <Detail id={focusId} dataVersion={dataVersion} state={state} onChanged={refreshAll} onSelect={(id) => setFocusId(id)}
+        {focusId !== null && <Detail id={focusId} dataVersion={dataVersion} state={state} onChanged={refreshAll} onSelect={(id) => setFocusId(id)} onClose={() => setFocusId(null)}
+          onProject={(pid, item) => go({ kind: 'project', id: pid, item })}
+          onAddToProject={(e, id) => openContextMenu(e, addToProjectItems(state, [id], () => void refreshAll(), (pid) => go({ kind: 'project', id: pid })))}
           kb={{ openEntry: (entryId) => openKb({ entryId }), newFromFile: (f) => setKbEdit({ file: f }), aiDraft: (f) => setKbDraft({ scope: { kind: 'files', ids: [f.id] }, label: f.name }), aiAnalyze: (fileIds) => setModal({ type: 'fileai', ids: fileIds }), settings: kbAct.settings }} />}
       </div>
 
@@ -642,9 +833,17 @@ export function App() {
           }
         }} />
       )}
-      {kbEdit && <KbEditor init={kbEdit} state={state} onClose={() => setKbEdit(null)} onSaved={(e) => { setKbEdit(null); void refreshAll(); if (e.status === 'active') openKb({ entryId: e.id }); }} />}
+      {kbPeek !== null && <KbPeek id={kbPeek} dataVersion={dataVersion} act={kbAct} onChanged={refreshAll} onClose={() => setKbPeek(null)} onOpenInKb={() => { const id = kbPeek; setKbPeek(null); openKb({ entryId: id }); }} />}
+      {kbEdit && <KbEditor init={kbEdit} state={state} onClose={() => setKbEdit(null)} onSaved={(e) => {
+        const init = kbEdit;
+        setKbEdit(null);
+        init.onSaved?.(e);
+        void refreshAll();
+        if (init.stay) { if (!init.onSaved) toast('已加入知识库', 'ok'); } else if (e.status === 'active') openKb({ entryId: e.id });
+      }} />}
       {kbDraft && <AiDraftModal init={kbDraft} state={state} onClose={() => setKbDraft(null)} onDone={() => { void refreshAll(); openKb({ tab: 'drafts' }); }} onSettings={() => { setKbDraft(null); kbAct.settings(); }} />}
       <datalist id="tag-list">{state.tags.flatMap((t) => [t.name, ...t.aliases]).map((n) => <option key={n} value={n} />)}</datalist>
+      <ContextMenuHost />
       <ConfirmHost />
       <PromptHost />
       <Toasts />
@@ -706,4 +905,22 @@ function EmptyState({ nav, state, filtered, onAdd, onOnboarding }: { nav: Nav; s
   }
   if (nav.kind === 'inbox') return <div className="empty-state"><h3>收件箱是空的</h3><p>新收录的文件会先放在这里，等你确认类别。</p></div>;
   return <div className="empty-state"><p>{filtered ? '没有符合条件的文件，换个关键词或清除筛选试试。' : '这里还没有文件。'}</p></div>;
+}
+
+/** A knowledge entry shown over the current page (a click on a knowledge card on a canvas): the same detail view as in the knowledge base. */
+function KbPeek({ id, dataVersion, act, onChanged, onClose, onOpenInKb }: { id: number; dataVersion: number; act: React.ComponentProps<typeof EntryView>['act']; onChanged: () => void; onClose: () => void; onOpenInKb: () => void }) {
+  const [e, setE] = useState<KbEntry | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    void api.kbGet(id).then((x) => live && setE(x), () => live && setE(null));
+    return () => { live = false; };
+  }, [id, dataVersion]);
+  return (
+    <Modal title={<><Icon name="book" /> 知识</>} onClose={onClose} width={720} className="kb-peek"
+      footer={<><span className="spacer" /><button className="btn" onClick={onClose}>关闭</button>{e && <button className="btn btn-primary" onClick={onOpenInKb} data-testid="kb-peek-open">在知识库中打开</button>}</>}>
+      <div data-testid="kb-peek">
+        {e === undefined ? <div className="muted">加载中…</div> : e === null ? <div className="muted">这条知识已经从知识库删除了。</div> : <EntryView e={e} act={act} dataVersion={dataVersion} onChanged={() => { onChanged(); }} />}
+      </div>
+    </Modal>
+  );
 }

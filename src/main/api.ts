@@ -24,7 +24,11 @@ import { applyOnboarding, getQuickFolders, ONBOARDING_TEMPLATES, previewOnboardi
 import { buildWeeklyReportMarkdown, buildWorkLog, type WorkLogOptions } from '../core/worklog';
 import { RootWatcher } from './watcher';
 import type { ShellMenuStatus } from './shellMenu';
-import { aiReady, AiError, chat, isLoopback, KeyStore, listModels, normalizeAiConfig, validateAiConfig, type AiConfig, type Crypt } from '../core/ai';
+import { aiReady, AiError, askMessages, buildContext, chat, extractedPoints, extractMessages, isLoopback, KeyStore, listModels, normalizeAiConfig, summaryMessages, validateAiConfig, type AiConfig, type AiFile, type ChatMessage, type Crypt } from '../core/ai';
+import * as projects from '../core/projects';
+import { exportProjectDocx } from '../core/exportDocx';
+import { notePlainText } from '../core/notes';
+import { prefillFromCards, prefillFromText } from '../core/kbcanvas';
 import {
   applyFileAnalyses, buildFileContext, runFileAnalysisBatch,
   type ApplyFileAnalysisItem, type FileAnalysisBatchResult, type FileAnalysisInput, type FileAnalysisPreviewItem,
@@ -76,6 +80,16 @@ export interface ApiHooks {
 /** v0.4: what 「AI 起草」 reads — chosen files, a whole folder, or a category. */
 export type DraftScope = { kind: 'files'; ids: number[] } | { kind: 'root'; rootId: number } | { kind: 'category'; category: string };
 
+/** What 问 AI is asked to do. */
+export interface AiRequest {
+  kind: 'ask' | 'summary' | 'extract' | 'classify';
+  fileIds?: number[];
+  projectId?: number;
+  question?: string;
+}
+
+const AI_MAX_FILES = 30;
+
 const TEXT_PREVIEW_BYTES = 256 * 1024;
 
 export class Api {
@@ -91,6 +105,7 @@ export class Api {
   vault = new Vault();
   private clipTimer: NodeJS.Timeout | null = null;
   private clipSecret: string | null = null;
+  private aiRuns = new Map<string, AbortController>();
   hooks: ApiHooks = {};
 
   constructor(
@@ -209,6 +224,8 @@ export class Api {
       vault: this.vault.status(),
       platforms: this.platforms(),
       migratedFrom: this.store.migratedFrom,
+      projects: projects.listProjects(this.store, { archived: false }),
+      archivedProjects: projects.listProjects(this.store, { archived: true }).length,
       kb: kb.kbCounts(this.store),
       kbTypes: kb.kbTypes(this.store),
       ai: { enabled: this.aiConfig().enabled, ready: aiReady(this.aiConfig()) },
@@ -238,6 +255,7 @@ export class Api {
       suggestions: this.store.getSuggestions(id),
       group: this.store.getVersionGroupOf(id),
       dupes,
+      projects: projects.projectsForFile(this.store, id),
     };
   }
 
@@ -592,6 +610,7 @@ export class Api {
       queue: rules.listQueue(this.store).length,
       content: this.contentStatus(),
       rules: rules.listRules(this.store).filter((r) => r.enabled).length,
+      projects: projects.listProjects(this.store, { archived: false }).slice(0, 6),
       kb: kb.kbCounts(this.store),
     };
   }
@@ -1459,6 +1478,256 @@ export class Api {
     this.kickContent();
     this.hooks.trayRefresh?.();
     return res;
+  }
+
+  // ------------------------------------------------------------------ projects (board/canvas + notes)
+  listProjects(archived = false) {
+    return projects.listProjects(this.store, { archived });
+  }
+  allProjects() {
+    return projects.listProjects(this.store);
+  }
+  getProject(id: number) {
+    return projects.getProject(this.store, id) ?? null;
+  }
+  createProject(name: string, description = '', fileIds: number[] = []) {
+    const p = projects.createProject(this.store, name, description);
+    if (fileIds.length) projects.addFilesToProject(this.store, p.id, fileIds);
+    this.store.save();
+    return projects.getProject(this.store, p.id)!;
+  }
+  updateProject(id: number, patch: { name?: string; description?: string; color?: string }) {
+    return projects.updateProject(this.store, id, patch);
+  }
+  archiveProject(id: number, archived: boolean) {
+    return projects.setArchived(this.store, id, archived);
+  }
+  deleteProject(id: number) {
+    projects.deleteProject(this.store, id);
+  }
+  getBoard(id: number) {
+    const b = projects.getBoard(this.store, id);
+    const roots = new Map(this.store.listRoots().map((r) => [r.id, r]));
+    const state: Record<number, 'ok' | 'offline' | 'missing'> = {};
+    for (const f of b.files) {
+      const r = roots.get(f.rootId);
+      state[f.id] = !r?.online ? 'offline' : fs.existsSync(f.path) ? 'ok' : 'missing';
+    }
+    return { ...b, fileState: state };
+  }
+  saveBoard(id: number, board: Parameters<typeof projects.saveBoard>[2]) {
+    return projects.saveBoard(this.store, id, board);
+  }
+  saveViewport(id: number, vp: Parameters<typeof projects.saveViewport>[2]) {
+    projects.saveViewport(this.store, id, vp);
+  }
+  addToProject(projectId: number, fileIds: number[], at?: { x: number; y: number }) {
+    const r = projects.addFilesToProject(this.store, projectId, fileIds, at);
+    this.store.save();
+    return r;
+  }
+  projectsForFile(fileId: number) {
+    return projects.projectsForFile(this.store, fileId);
+  }
+  getProjectNote(id: number) {
+    return projects.getNote(this.store, id);
+  }
+  saveProjectNote(id: number, body: string) {
+    projects.saveNote(this.store, id, body);
+    return projects.getNote(this.store, id);
+  }
+  noteFiles(id: number) {
+    return projects.noteFiles(this.store, id);
+  }
+  searchProjects(q: string) {
+    return projects.searchProjects(this.store, q);
+  }
+  fileIdsByPaths(paths: string[]) {
+    const ids: number[] = [];
+    const missing: string[] = [];
+    for (const p of paths.slice(0, 500)) {
+      const abs = path.resolve(p);
+      const r = this.store.get<{ id: number }>('SELECT id FROM files WHERE path = ? OR lower(path) = lower(?)', [abs, abs]);
+      if (r) ids.push(Number(r.id));
+      else missing.push(p);
+    }
+    return { ids, missing };
+  }
+  async exportProject(id: number, opts: { thumbnails?: boolean; snapshot?: string | null } = {}, target?: string) {
+    const project = projects.getProject(this.store, id);
+    if (!project) throw new Error('项目不存在');
+    let file = target;
+    if (!file) {
+      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+      const safe = project.name.replace(/[\\/:*?"<>|]/g, '_');
+      const r = await dialog.showSaveDialog(win, { title: '导出项目为 Word', defaultPath: `${safe}-项目资料-${reminders.ymd()}.docx`, filters: [{ name: 'Word 文档', extensions: ['docx'] }] });
+      if (r.canceled || !r.filePath) return null;
+      file = r.filePath;
+    }
+    const board = projects.getBoard(this.store, id);
+    const snap = opts.snapshot ? Buffer.from(opts.snapshot.replace(/^data:image\/\w+;base64,/, ''), 'base64') : null;
+    const buf = await exportProjectDocx(
+      { project, note: projects.getNote(this.store, id).body, items: board.items, edges: board.edges, files: [...board.files, ...projects.noteFiles(this.store, id).filter((f) => !board.files.some((x) => x.id === f.id))], fields: this.store.listFields(), kindLabels: KIND_LABEL as Record<string, string> },
+      {
+        thumbnails: !!opts.thumbnails,
+        snapshot: snap,
+        thumb: (fid) => {
+          const t = path.join(this.paths.thumbs, `${fid}.jpg`);
+          return fs.existsSync(t) ? fs.readFileSync(t) : null;
+        },
+      },
+    );
+    fs.writeFileSync(file, buf);
+    return file;
+  }
+
+  // ------------------------------------------------------------------ 画布 ↔ 知识库
+  kbFromCards(projectId: number, itemIds: string[]) {
+    return prefillFromCards(this.store, this.content, projectId, (itemIds ?? []).map(String).slice(0, 200));
+  }
+  kbFromText(text: string, fileIds: number[] = [], opts: { question?: string; quote?: string } = {}) {
+    const ids = [...new Set((fileIds ?? []).filter((n) => Number.isInteger(n)))].slice(0, 30);
+    const rows = ids.length ? this.store.query({ ids, allVersions: true, content: false }) : [];
+    const by = new Map(rows.map((r) => [r.id, r]));
+    const files = ids.map((id) => by.get(id)).filter((f): f is NonNullable<typeof f> => !!f).map((f) => ({ id: f.id, name: f.name }));
+    const pre = prefillFromText([String(text ?? '').slice(0, 20000)], files, this.content, [], opts.quote ? String(opts.quote).slice(0, 400) : undefined);
+    return opts.question ? { ...pre, question: String(opts.question).slice(0, 200) } : pre;
+  }
+  kbAddToProject(projectId: number, entryIds: number[], at?: { x: number; y: number }) {
+    const r = projects.addKnowledgeToProject(this.store, projectId, entryIds, at);
+    this.store.save();
+    return r;
+  }
+  projectsForEntry(entryId: number) {
+    return projects.projectsForEntry(this.store, entryId);
+  }
+  kbQuick(q: string, limit = 8) {
+    const list = kb.listEntries(this.store, { q: String(q ?? '').trim(), sort: 'updated_desc' });
+    const t = String(q ?? '').trim().toLowerCase();
+    const rank = (e: kb.KbEntry) => (t && e.question.toLowerCase().includes(t) ? 0 : 1);
+    return list.sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(1, Math.min(30, limit))).map((e) => ({ id: e.id, question: e.question, type: e.type, owner: e.owner, stale: e.stale }));
+  }
+
+  // ------------------------------------------------------------------ 问 AI (project ask / summary)
+  private aiGather(req: AiRequest) {
+    let ids = [...new Set(req.fileIds ?? [])];
+    let project: { name: string; note: string; canvas: string } | undefined;
+    if (req.projectId) {
+      const p = projects.getProject(this.store, req.projectId);
+      if (!p) throw new Error('项目不存在');
+      const b = projects.getBoard(this.store, req.projectId);
+      const note = projects.getNote(this.store, req.projectId).body;
+      ids = [...new Set([...b.files.map((f) => f.id), ...projects.noteFiles(this.store, req.projectId).map((f) => f.id), ...ids])];
+      project = { name: p.name, note: notePlainText(note).slice(0, 4000), canvas: b.items.filter((i) => i.type === 'note' || i.type === 'text').map((i) => i.text).join('\n').slice(0, 3000) };
+    }
+    const files = ids.length ? this.store.query({ ids, allVersions: true, content: false }) : [];
+    const vaultPath = this.vault.file ?? this.store.getConfig().vaultPath ?? '';
+    const values = this.store.fieldValuesByName(files.map((f) => f.id));
+    const include: AiFile[] = [];
+    const excluded: { id: number; name: string; reason: string }[] = [];
+    for (const f of files) {
+      if (/^(kdbx|kdb)$/i.test(f.ext) || (vaultPath && path.resolve(vaultPath).toLowerCase() === path.resolve(f.path).toLowerCase())) {
+        excluded.push({ id: f.id, name: f.name, reason: '密码保险箱文件，永远不发' });
+      } else if (include.length >= AI_MAX_FILES) {
+        excluded.push({ id: f.id, name: f.name, reason: `一次最多发 ${AI_MAX_FILES} 个文件` });
+      } else {
+        include.push({ id: f.id, name: f.name, category: f.category, fields: values.get(f.id) ?? {}, tags: f.tags, text: this.content?.get(f.id)?.text ?? '' });
+      }
+    }
+    return { include, excluded, project };
+  }
+  private aiBuildMessages(req: AiRequest, g: ReturnType<Api['aiGather']>, budget: number) {
+    const ctx = buildContext(g.include, budget, req.question ?? '');
+    let messages: ChatMessage[];
+    if (req.kind === 'summary') {
+      if (!g.project) throw new Error('只能总结项目');
+      messages = summaryMessages(ctx.text, g.project);
+    } else if (req.kind === 'extract') {
+      messages = extractMessages(ctx.text);
+    } else {
+      if (!req.question?.trim()) throw new Error('请先输入问题');
+      messages = askMessages(ctx.text, req.question.trim().slice(0, 2000), g.project ? { name: g.project.name, note: g.project.note } : undefined);
+    }
+    return { messages, parts: ctx.parts };
+  }
+  aiPreview(req: AiRequest) {
+    const c = this.aiConfig();
+    const g = this.aiGather(req);
+    const per = req.kind === 'extract';
+    const groups = per ? g.include.map((f) => ({ ...g, include: [f] })) : [g];
+    const sends = groups.map((x) => this.aiBuildMessages({ ...req, question: req.question || '（问题待输入）' }, x, c.budgetChars));
+    let host = '';
+    try {
+      host = new URL(c.baseUrl).host;
+    } catch {
+      host = '';
+    }
+    const msgText = (m: ChatMessage) => typeof m.content === 'string' ? m.content : m.content.map((p) => p.type === 'text' ? p.text : '[图片]').join('\n');
+    return {
+      host,
+      model: c.model,
+      provider: isLoopback(c.baseUrl) ? '本地模型' : host,
+      files: sends.flatMap((s) => s.parts),
+      excluded: g.excluded,
+      project: g.project ? { name: g.project.name, noteChars: g.project.note.length, canvasChars: g.project.canvas.length } : null,
+      totalChars: sends.reduce((n, s) => n + s.messages.reduce((m, x) => m + msgText(x).length, 0), 0),
+      requests: sends.length,
+      sample: sends[0]?.messages.map((m) => `【${m.role === 'system' ? '说明' : '内容'}】\n${msgText(m)}`).join('\n\n') ?? '',
+      consented: true,
+    };
+  }
+  async aiRun(runId: string, req: AiRequest) {
+    const c = this.aiConfig();
+    if (!aiReady(c)) throw new Error('AI 未开启。请先在 设置 → AI 模型 里填写并打开');
+    const problem = validateAiConfig(c);
+    if (problem) throw new Error(problem);
+    const key = this.aiKeys().get() ?? '';
+    const g = this.aiGather(req);
+    if (!g.include.length && req.kind !== 'ask' && req.kind !== 'summary') {
+      throw new Error(g.excluded.length ? `选中的文件都不能发给 AI：${g.excluded[0].reason}` : '没有可发送的文件');
+    }
+    const ctrl = new AbortController();
+    this.aiRuns.get(runId)?.abort();
+    this.aiRuns.set(runId, ctrl);
+    const send = (messages: ChatMessage[]) => chat({ baseUrl: c.baseUrl, model: c.model, key, messages, signal: ctrl.signal });
+    try {
+      if (req.kind === 'extract') {
+        const results: { fileId: number; name: string; added: number; items: { label: string; value: string; confidence: 'high' | 'medium' | 'low'; reason: string; quote?: string }[]; error?: string }[] = [];
+        for (const f of g.include) {
+          this.emit({ type: 'ai-progress', runId, fileId: f.id, name: f.name, done: results.length, total: g.include.length });
+          const { messages } = this.aiBuildMessages(req, { ...g, include: [f] }, c.budgetChars);
+          try {
+            const reply = await send(messages);
+            const { parseJsonReply } = await import('../core/ai');
+            const pts = extractedPoints(parseJsonReply(reply), f.text, f.name);
+            results.push({ fileId: f.id, name: f.name, added: 0, items: pts.map((p) => ({ label: p.key, value: p.value, confidence: p.confidence, reason: p.reason, quote: p.quote })) });
+          } catch (e: any) {
+            if (e instanceof AiError && ['cancel', 'auth', 'rate', 'network', 'timeout', 'notfound'].includes(e.code)) throw e;
+            results.push({ fileId: f.id, name: f.name, added: 0, items: [], error: e?.message ?? String(e) });
+          }
+        }
+        this.emit({ type: 'ai-done', runId });
+        return { kind: req.kind, results, excluded: g.excluded, text: '' };
+      }
+      const { messages, parts } = this.aiBuildMessages(req, g, c.budgetChars);
+      const text = await send(messages);
+      this.emit({ type: 'ai-chunk', runId, text });
+      const sent = new Set(parts.map((p) => p.fileId));
+      const cites = [...new Set([...text.matchAll(/\[#(\d+)\]/g)].map((m) => Number(m[1])))].filter((id) => sent.has(id));
+      this.emit({ type: 'ai-done', runId });
+      return { kind: req.kind, text, cites, files: parts.map((p) => ({ id: p.fileId, name: p.name })), excluded: g.excluded, results: [] };
+    } catch (e: any) {
+      this.emit({ type: 'ai-done', runId });
+      if (e instanceof AiError) throw new Error(e.message);
+      const msg = String(e?.message ?? e);
+      throw new Error(key ? msg.split(key).join('***') : msg);
+    } finally {
+      if (this.aiRuns.get(runId) === ctrl) this.aiRuns.delete(runId);
+    }
+  }
+  aiCancel(runId: string) {
+    this.aiRuns.get(runId)?.abort();
+    this.aiRuns.delete(runId);
   }
 }
 

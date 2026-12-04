@@ -133,6 +133,8 @@ describe('theme stylesheets', () => {
       read(path.join('src/renderer', f)).split('\n').forEach((line, i) => {
         // thumbs.ts paints the white matte behind transparent pictures: file content, not interface colour.
         if (f === 'thumbs.ts' && line.includes("ctx.fillStyle = '#ffffff'")) return;
+        // snapshot-colors.ts is the fixed palette of the exported canvas picture (a document on white paper).
+        if (f === 'snapshot-colors.ts') return;
         if (/#[0-9a-fA-F]{3,8}\b/.test(line) || /rgba?\(/.test(line)) offenders.push(`${f}:${i + 1}`);
       });
     }

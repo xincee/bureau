@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api, fmtDate, type AiAnswer, type AppState, type AskResult, type ContextItem, type DraftResult, type DraftScope, type DraftScopeInfo, type FileRow, type KbEntry, type KbListResult, type KbOwner, type KbSort, type KbSource } from './api';
+import { api, fmtDate, type AiAnswer, type AppState, type AskResult, type ContextItem, type DraftResult, type DraftScope, type DraftScopeInfo, type FileRow, type KbEntry, type KbListResult, type KbOwner, type KbPrefill, type KbSort, type KbSource } from './api';
+import { setDragKb } from './dnd';
 import { KB_OWNERS, OWNER_LABEL, UNTYPED_LABEL } from '../core/knowledge';
 import { answerPlain, parseAnswer, type MdInline } from '../core/kbmark';
 import { attempt, confirmDialog, Icon, Modal, promptDialog, toast } from './ui';
@@ -8,7 +9,15 @@ export const NOT_FOUND = '资料里没有找到';
 export type KbTab = 'entries' | 'ask' | 'drafts';
 /** Where the page should go when it is opened from somewhere else (seq changes on every request). */
 export interface KbFocus { seq: number; tab?: KbTab; entryId?: number; state?: 'stale' }
-export interface KbEditInit { entry?: KbEntry; file?: { id: number; name: string }; activate?: boolean }
+export interface KbEditInit {
+  entry?: KbEntry; file?: { id: number; name: string }; activate?: boolean;
+  /** Content to start from (canvas cards, an AI answer). `from` is shown in the title. */
+  prefill?: KbPrefill & { from?: string };
+  /** Called with the saved entry (the canvas links its cards to it). */
+  onSaved?: (e: KbEntry) => void;
+  /** Stay where you are after saving instead of opening the entry in the knowledge base. */
+  stay?: boolean;
+}
 export interface KbDraftInit { scope?: DraftScope; label?: string }
 
 interface KbActions {
@@ -17,6 +26,10 @@ interface KbActions {
   edit: (init: KbEditInit) => void;
   aiDraft: (init: KbDraftInit) => void;
   settings: () => void;
+  /** Menu 「放到画布」 for these entries. */
+  toProject?: (e: React.MouseEvent, entryIds: number[]) => void;
+  /** Open a project canvas (and show one card). */
+  openProject?: (projectId: number, itemId?: string) => void;
 }
 
 const SORTS: [KbSort, string][] = [['updated_desc', '最近更新'], ['created_desc', '最新创建'], ['created_asc', '最早创建'], ['question_asc', '按问题名称']];
@@ -237,7 +250,8 @@ export function KnowledgeView({ state, dataVersion, focus, onChanged, act }: { s
             <div className="kb-split">
               <div className="kb-list" data-testid="kb-list">
                 {entries.map((e) => (
-                  <div key={e.id} className={`kb-item ${sel?.id === e.id ? 'on' : ''} ${e.stale ? 'stale' : ''} ${e.missing ? 'missing' : ''}`} onClick={() => setSelId(e.id)} data-testid="kb-item">
+                  <div key={e.id} className={`kb-item ${sel?.id === e.id ? 'on' : ''} ${e.stale ? 'stale' : ''} ${e.missing ? 'missing' : ''}`} onClick={() => setSelId(e.id)} data-testid="kb-item"
+                    draggable onDragStart={(ev) => setDragKb(ev, [e.id])} title="可以拖到左侧的项目上，放到它的画布里">
                     <div className="kb-item-q">{e.question}</div>
                     <div className="kb-item-meta">
                       <span className="kb-pill type">{e.type || UNTYPED_LABEL}</span>
@@ -262,8 +276,14 @@ export function KnowledgeView({ state, dataVersion, focus, onChanged, act }: { s
   );
 }
 
-function EntryView({ e, act, onChanged }: { e: KbEntry; act: KbActions; onChanged: () => void }) {
+export function EntryView({ e, act, onChanged, dataVersion = 0 }: { e: KbEntry; act: KbActions; onChanged: () => void; dataVersion?: number }) {
   const [flash, setFlash] = useState<number | null>(null);
+  const [boards, setBoards] = useState<{ id: number; name: string; status: string; itemId: string }[]>([]);
+  useEffect(() => {
+    let live = true;
+    void api.projectsForEntry(e.id).then((r) => live && setBoards(r), () => undefined);
+    return () => { live = false; };
+  }, [e.id, e.updatedAt, dataVersion]);
   const cite = (n: number) => {
     const s = e.sources[n - 1];
     if (!s) return;
@@ -272,7 +292,7 @@ function EntryView({ e, act, onChanged }: { e: KbEntry; act: KbActions; onChange
     setTimeout(() => setFlash((x) => (x === s.id ? null : x)), 1600);
   };
   const remove = async () => {
-    if (!(await confirmDialog('删除这条知识', <>删除「{e.question}」？只删这条知识本身，出处文件不受影响。</>, '删除', true))) return;
+    if (!(await confirmDialog('删除这条知识', <>删除「{e.question}」？只删这条知识本身，出处文件不受影响。{boards.length > 0 && <><br />它在 {boards.length} 个项目的画布上有卡片，卡片会留着并标明「这条知识已删除」。</>}</>, '删除', true))) return;
     await attempt(() => api.kbDelete(e.id), '已删除');
     onChanged();
   };
@@ -285,6 +305,7 @@ function EntryView({ e, act, onChanged }: { e: KbEntry; act: KbActions; onChange
         <StateBadges e={e} />
         {e.origin === 'ai' && <span className="kb-pill" title="由 AI 起草、经你确认后入库">AI 起草</span>}
         <span className="spacer" />
+        {act.toProject && e.status === 'active' && <button className="btn btn-sm" onClick={(ev) => act.toProject!(ev, [e.id])} data-testid="kb-to-canvas" title="在项目画布上放一张这条知识的卡片"><Icon name="board" size={14} /> 放到画布</button>}
         <button className="btn btn-sm" onClick={() => act.edit({ entry: e })} data-testid="kb-edit">编辑</button>
         <button className="btn btn-sm btn-ghost" onClick={remove} data-testid="kb-delete">删除</button>
       </div>
@@ -310,6 +331,12 @@ function EntryView({ e, act, onChanged }: { e: KbEntry; act: KbActions; onChange
       {e.sources.map((s, i) => (
         <SourceCard key={s.id} s={s} n={i + 1} flash={flash === s.id} act={act} onUseLatest={() => attempt(async () => { await api.kbUseLatest(s.id); onChanged(); }, '已改为引用新版本')} />
       ))}
+      {boards.length > 0 && (
+        <div className="kb-boards" data-testid="kb-boards">
+          <Icon name="board" size={14} /> 在画布上：
+          {boards.map((b) => <button key={b.id} className="link" onClick={() => act.openProject?.(b.id, b.itemId)} data-testid="kb-board-link">{b.name}{b.status === 'archived' ? '（已归档）' : ''}</button>)}
+        </div>
+      )}
       <div className="kb-foot">
         创建于 {fmtDate(e.createdAt, true)} · 更新于 {fmtDate(e.updatedAt, true)}{e.confirmedAt ? ` · 上次确认有效 ${fmtDate(e.confirmedAt, true)}` : ''}
       </div>
@@ -477,16 +504,18 @@ let srcSeq = 0;
 
 export function KbEditor({ init, state, onClose, onSaved }: { init: KbEditInit; state: AppState; onClose: () => void; onSaved: (e: KbEntry) => void }) {
   const e0 = init.entry;
-  const [question, setQuestion] = useState(e0?.question ?? '');
-  const [answer, setAnswer] = useState(e0?.answer ?? '');
+  const pre = e0 ? undefined : init.prefill;
+  const [question, setQuestion] = useState(e0?.question ?? pre?.question ?? '');
+  const [answer, setAnswer] = useState(e0?.answer ?? pre?.answer ?? '');
   const [types, setTypes] = useState<string[]>(state.kbTypes);
-  const [type, setType] = useState(e0?.type ?? '');
+  const [type, setType] = useState(e0?.type ?? (pre?.type && state.kbTypes.includes(pre.type) ? pre.type : ''));
   const [owner, setOwner] = useState<KbOwner>(e0?.owner ?? 'unset');
   const [tags, setTags] = useState<string[]>(e0?.tags ?? []);
   const [tagInput, setTagInput] = useState('');
   const [sources, setSources] = useState<SrcDraft[]>(() => [
     ...(e0?.sources ?? []).map((s) => ({ key: `s${s.id}`, id: s.id, fileId: s.fileId, fileName: s.fileName, filePath: s.filePath, state: s.state, snippet: s.snippet, location: s.location })),
     ...(init.file && !e0 ? [{ key: `n${++srcSeq}`, fileId: init.file.id, fileName: init.file.name, filePath: '', state: 'ok' as const, snippet: '', location: '' }] : []),
+    ...(pre?.sources ?? []).filter((p) => p.fileId !== init.file?.id).map((p) => ({ key: `n${++srcSeq}`, fileId: p.fileId, fileName: p.name, filePath: '', state: 'ok' as const, snippet: p.snippet, location: p.location })),
   ]);
   const [restamp, setRestamp] = useState(!!e0?.stale);
   const [fq, setFq] = useState('');
@@ -538,7 +567,7 @@ export function KbEditor({ init, state, onClose, onSaved }: { init: KbEditInit; 
     if (saved) onSaved(saved);
   };
   const picking = sources.find((s) => s.key === pick);
-  const title = init.activate ? '核对草稿，确认后入库' : e0 ? '编辑知识' : init.file ? '从此文件新建知识' : '新建知识';
+  const title = init.activate ? '核对草稿，确认后入库' : e0 ? '编辑知识' : pre?.from ? `加入知识库（${pre.from}）` : init.file ? '从此文件新建知识' : '新建知识';
   return (
     <>
       <Modal

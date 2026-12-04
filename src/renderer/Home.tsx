@@ -20,6 +20,8 @@ export type HomeGo =
   | { kind: 'all' }
   | { kind: 'worklog' }
   | { kind: 'onboarding' }
+  | { kind: 'projects' }
+  | { kind: 'project'; id: number }
   | { kind: 'settings'; tab?: 'folders' | 'general' | 'backup' }
   | { kind: 'knowledge'; tab?: 'entries' | 'ask' | 'drafts'; state?: 'stale' };
 
@@ -43,8 +45,8 @@ function goForDailyTarget(target: DailySummary['targetAction']): HomeGo {
   }
 }
 
-export function HomeView({ state, dataVersion, go, onSelect, onOrganizeQueue, onTriage }: {
-  state: AppState; dataVersion: number; go: (n: HomeGo) => void; onSelect: (id: number) => void; onOrganizeQueue: () => void; onTriage: () => void;
+export function HomeView({ state, dataVersion, go, onSelect, onOrganizeQueue, onTriage, onNewProject }: {
+  state: AppState; dataVersion: number; go: (n: HomeGo) => void; onSelect: (id: number) => void; onOrganizeQueue: () => void; onTriage: () => void; onNewProject?: () => void;
 }) {
   const [d, setD] = useState<Dashboard | null>(null);
   const [daily, setDaily] = useState<DailySummary | null>(null);
@@ -169,6 +171,20 @@ export function HomeView({ state, dataVersion, go, onSelect, onOrganizeQueue, on
                   <span className="rem-title">{r.title}</span>
                   {r.status === 'snoozed' && r.snoozeUntil && <span className="rem-snoozed">已推迟到 {r.snoozeUntil.slice(5)}</span>}
                   <span className="muted small">{r.dueDate}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="dash-card wide">
+          <div className="dash-title"><Icon name="board" size={15} /> 项目 {onNewProject && <button className="link" onClick={onNewProject}>+ 新建项目</button>}</div>
+          {(d.projects ?? []).length === 0 ? <div className="muted small pad-s">把一个订单、一场展会或一个客户的视频、海报、合同、报价单放到一块画布上，一眼看全。</div> : (
+            <div className="rem-mini" data-testid="dash-projects">
+              {d.projects.map((p) => (
+                <div key={p.id} className="rem-row" onClick={() => go({ kind: 'project', id: p.id })}>
+                  <span className="rem-title"><b>{p.name}</b>{p.description ? <span className="muted"> · {p.description}</span> : null}</span>
+                  <span className="muted small nowrap">{p.fileCount} 个文件 · {fmtDate(p.updatedAt)}</span>
                 </div>
               ))}
             </div>

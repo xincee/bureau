@@ -67,15 +67,16 @@ export function Thumb({ f, hover = true }: { f: FileRow; hover?: boolean }) {
   return <Placeholder f={f} note={note} />;
 }
 
-export function Card({ f, selected, focused, onClick, onDoubleClick, inbox, onAccept, q = '' }: {
+export function Card({ f, selected, focused, onClick, onDoubleClick, inbox, onAccept, q = '', onMenu }: {
   f: FileRow; selected: boolean; focused: boolean; inbox: boolean; q?: string;
-  onClick: (e: React.MouseEvent) => void; onDoubleClick: () => void; onAccept: () => void;
+  onClick: (e: React.MouseEvent) => void; onDoubleClick: () => void; onAccept: () => void; onMenu?: (e: React.MouseEvent) => void;
 }) {
   return (
     <div
       className={`card ${selected ? 'selected' : ''} ${focused ? 'focused' : ''}`}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
+      onContextMenu={onMenu}
       draggable={f.rootOnline}
       onDragStart={(e) => {
         e.preventDefault();
@@ -120,9 +121,9 @@ export function Card({ f, selected, focused, onClick, onDoubleClick, inbox, onAc
   );
 }
 
-export function Grid({ rows, selected, focusId, onSelect, onOpen, inbox, onAccept, q = '' }: {
+export function Grid({ rows, selected, focusId, onSelect, onOpen, inbox, onAccept, q = '', onMenu }: {
   rows: FileRow[]; selected: Set<number>; focusId: number | null; inbox: boolean; q?: string;
-  onSelect: (id: number, e: React.MouseEvent) => void; onOpen: (id: number) => void; onAccept: (id: number) => void;
+  onSelect: (id: number, e: React.MouseEvent) => void; onOpen: (id: number) => void; onAccept: (id: number) => void; onMenu?: (id: number, e: React.MouseEvent) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -160,7 +161,7 @@ export function Grid({ rows, selected, focusId, onSelect, onOpen, inbox, onAccep
       const f = rows[i];
       items.push(
         <div key={f.id} className="cell" style={{ transform: `translate(${12 + c * (CARD_W + GAP)}px, ${12 + r * rowH}px)`, width: CARD_W, height: CARD_H, ['--thumb-h' as any]: `${thumbH}px` }}>
-          <Card f={f} selected={selected.has(f.id)} focused={focusId === f.id} inbox={inbox} onClick={(e) => onSelect(f.id, e)} onDoubleClick={() => onOpen(f.id)} onAccept={() => onAccept(f.id)} q={q} />
+          <Card f={f} selected={selected.has(f.id)} focused={focusId === f.id} inbox={inbox} onClick={(e) => onSelect(f.id, e)} onDoubleClick={() => onOpen(f.id)} onAccept={() => onAccept(f.id)} q={q} onMenu={onMenu ? (e) => onMenu(f.id, e) : undefined} />
         </div>,
       );
     }
@@ -172,9 +173,9 @@ export function Grid({ rows, selected, focusId, onSelect, onOpen, inbox, onAccep
   );
 }
 
-export function ListView({ rows, fields, selected, focusId, onSelect, onOpen, q = '' }: {
+export function ListView({ rows, fields, selected, focusId, onSelect, onOpen, q = '', onMenu }: {
   rows: FileRow[]; fields: FieldDef[]; selected: Set<number>; focusId: number | null; q?: string;
-  onSelect: (id: number, e: React.MouseEvent) => void; onOpen: (id: number) => void;
+  onSelect: (id: number, e: React.MouseEvent) => void; onOpen: (id: number) => void; onMenu?: (id: number, e: React.MouseEvent) => void;
 }) {
   const shown = rows.slice(0, 3000);
   const display = (f: FieldDef, v: string | undefined) => {
@@ -206,7 +207,9 @@ export function ListView({ rows, fields, selected, focusId, onSelect, onOpen, q 
         </thead>
         <tbody>
           {shown.map((r) => (
-            <tr key={r.id} className={`${selected.has(r.id) ? 'selected' : ''} ${focusId === r.id ? 'focused' : ''}`} onClick={(e) => onSelect(r.id, e)} onDoubleClick={() => onOpen(r.id)} data-id={r.id}>
+            <tr key={r.id} className={`${selected.has(r.id) ? 'selected' : ''} ${focusId === r.id ? 'focused' : ''}`} onClick={(e) => onSelect(r.id, e)} onDoubleClick={() => onOpen(r.id)} data-id={r.id}
+              onContextMenu={onMenu ? (e) => onMenu(r.id, e) : undefined} draggable={r.rootOnline}
+              onDragStart={(e) => { e.preventDefault(); window.suku.startDrag(selected.has(r.id) ? [...selected] : [r.id]); }}>
               <td className="name-cell" title={r.path}>
                 <Icon name={kindIcon(r.kind)} size={14} /> {r.name}
                 {r.versionCount > 1 && <span className="mini-badge">v{r.versionCount}</span>}

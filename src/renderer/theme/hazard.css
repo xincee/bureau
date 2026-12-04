@@ -77,6 +77,24 @@
   --hz-cat-4: #33d391;
   --hz-cat-5: #ad94ff;
   --hz-cat-none: #6f685d;
+  /* canvas: sticky notes and groups (dark tints, light ink) and their accent edge */
+  --hz-note-yellow: #332900;
+  --hz-note-green: #0d2e08;
+  --hz-note-blue: #0c1f42;
+  --hz-note-pink: #3d0b23;
+  --hz-note-purple: #26143c;
+  --hz-note-gray: #1c1c20;
+  --hz-note-ai: #0b2536;
+  --hz-frame-gray: #0d0d0f;
+  --hz-frame-blue: #081124;
+  --hz-frame-green: #071a05;
+  --hz-frame-yellow: #1a1500;
+  --hz-frame-pink: #1f0912;
+  --hz-edge-blue: #6f9bff;
+  --hz-edge-pink: #ff6fae;
+  --hz-edge-cyan: #4cc9f0;
+  --hz-edge-relation: #00d8ff;
+  --hz-edge-synthesis: #ffaa00;
 }
 
 :root[data-theme="hazard-light"] {
@@ -142,6 +160,24 @@
   --hz-cat-4: #147a54;
   --hz-cat-5: #6b4bd0;
   --hz-cat-none: #9a9a9a;
+  /* canvas: sticky notes and groups (light tints, dark ink) and their accent edge */
+  --hz-note-yellow: #fff4c2;
+  --hz-note-green: #e3fbdf;
+  --hz-note-blue: #e3ecff;
+  --hz-note-pink: #ffe3ee;
+  --hz-note-purple: #f0e7ff;
+  --hz-note-gray: #f1f1f1;
+  --hz-note-ai: #e6f4fb;
+  --hz-frame-gray: #f7f7f7;
+  --hz-frame-blue: #f2f6ff;
+  --hz-frame-green: #f1fbef;
+  --hz-frame-yellow: #fffbe6;
+  --hz-frame-pink: #fff3f7;
+  --hz-edge-blue: #2a63e0;
+  --hz-edge-pink: #c22f79;
+  --hz-edge-cyan: #0b7fa8;
+  --hz-edge-relation: #0891b2;
+  --hz-edge-synthesis: #b86e00;
 }
 
 /* ============================================================ 2. role mapping (both themes) */
@@ -430,6 +466,22 @@
 
   /* canvas ink sits on pastel notes in every theme */
   --canvas-ink: #1f2430;
+  --note-yellow: var(--hz-note-yellow);
+  --note-green: var(--hz-note-green);
+  --note-blue: var(--hz-note-blue);
+  --note-pink: var(--hz-note-pink);
+  --note-purple: var(--hz-note-purple);
+  --note-gray: var(--hz-note-gray);
+  --note-ai: var(--hz-note-ai);
+  --frame-gray: var(--hz-frame-gray);
+  --frame-blue: var(--hz-frame-blue);
+  --frame-green: var(--hz-frame-green);
+  --frame-yellow: var(--hz-frame-yellow);
+  --frame-pink: var(--hz-frame-pink);
+  --pb-arrow: var(--edge-line);
+  --pb-arrow-on: var(--primary);
+  --edge-relation: var(--hz-edge-relation);
+  --edge-synthesis: var(--hz-edge-synthesis);
 }
 
 /* ============================================================ 3. decoration (both themes) */
@@ -465,6 +517,16 @@
 }
 :root[data-theme^="hazard"] :is(.title-row h1, .page h2)[data-en]::after { font-size: 12px; vertical-align: 4px; }
 :root[data-theme^="hazard"] .title-row h1 { white-space: nowrap; }
+:root[data-theme^="hazard"] .project-title h2 { font-size: 18px; line-height: 1.25; letter-spacing: 0; }
+:root[data-theme^="hazard"] .project-title[data-en]::after { order: 1; flex: none; margin-left: 0; }
+/* with the detail panel open the title row is short: the name comes first, the label goes */
+:root[data-theme^="hazard"] .project-head { container-type: inline-size; }
+@container (max-width: 1000px) {
+  :root[data-theme^="hazard"] .project-title[data-en]::after { display: none; }
+}
+:root[data-theme^="hazard"] .project-title .link { order: 2; }
+:root[data-theme^="hazard"] .side-title-row[data-en]::after { order: 1; }
+:root[data-theme^="hazard"] .side-title-row .link { order: 2; }
 :root[data-theme^="hazard"] :is(h1, h2, h3) :is(.muted, .small) { font-family: var(--hz-sans); font-weight: 400; letter-spacing: 0; }
 :root[data-theme^="hazard"] :is(.page h2, .rem-group h3):has(> span) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
 :root[data-theme^="hazard"] :is(.page h2, .rem-group h3):has(> span) > span { order: 2; min-width: 0; overflow-wrap: anywhere; }
@@ -706,3 +768,35 @@
 :root[data-theme^="hazard"] .kb-ref { border-bottom: 1px solid var(--hz-line2); }
 :root[data-theme^="hazard"] .kb-ref:hover { background: var(--hz-hover); color: var(--hz-orange-text); }
 :root[data-theme^="hazard"] .kb-dash-warn { color: var(--hz-amber-text); }
+
+/* ---- project canvas: notes carry a colour band so the colours stay easy to tell apart on tinted backgrounds */
+:root[data-theme^="hazard"] .pb-note { box-shadow: inset 0 3px 0 var(--note-edge, var(--hz-control-line)), inset 0 0 0 1px var(--hz-line); }
+:root[data-theme^="hazard"] .pb-note[style*="note-yellow"] { --note-edge: var(--hz-amber); }
+:root[data-theme^="hazard"] .pb-note[style*="note-green"] { --note-edge: var(--hz-green); }
+:root[data-theme^="hazard"] .pb-note[style*="note-blue"] { --note-edge: var(--hz-edge-blue); }
+:root[data-theme^="hazard"] .pb-note[style*="note-pink"] { --note-edge: var(--hz-edge-pink); }
+:root[data-theme^="hazard"] .pb-note[style*="note-purple"] { --note-edge: var(--hz-purple); }
+:root[data-theme^="hazard"] .pb-note[style*="note-ai"] { --note-edge: var(--hz-edge-cyan); }
+:root[data-theme^="hazard"] .pb-color:is([style*="note-yellow"], [style*="frame-yellow"]) { background: var(--hz-amber) !important; }
+:root[data-theme^="hazard"] .pb-color:is([style*="note-green"], [style*="frame-green"]) { background: var(--hz-green) !important; }
+:root[data-theme^="hazard"] .pb-color:is([style*="note-blue"], [style*="frame-blue"]) { background: var(--hz-edge-blue) !important; }
+:root[data-theme^="hazard"] .pb-color:is([style*="note-pink"], [style*="frame-pink"]) { background: var(--hz-edge-pink) !important; }
+:root[data-theme^="hazard"] .pb-color[style*="note-purple"] { background: var(--hz-purple) !important; }
+:root[data-theme^="hazard"] .pb-color:is([style*="note-gray"], [style*="frame-gray"]) { background: var(--hz-control-line) !important; }
+
+/* ---- canvas <-> knowledge: knowledge cards, the mark on other cards, the drawer rows, the peek dialog */
+:root[data-theme^="hazard"] .pb-kb { background: var(--hz-raised); border-color: var(--hz-frame); border-left: 4px solid var(--hz-orange); box-shadow: none; }
+:root[data-theme^="hazard"] .pb-kb-head { color: var(--hz-orange-text); }
+:root[data-theme^="hazard"] .pb-kb-tag { font-family: var(--hz-heading); font-weight: 900; font-size: 12.5px; letter-spacing: 1px; }
+:root[data-theme^="hazard"] .pb-kb-q { color: var(--hz-text); }
+:root[data-theme^="hazard"] .pb-kb-a { color: var(--hz-text-2); }
+:root[data-theme^="hazard"] .pb-kb:has(.kb-pill.warn) { border-color: var(--hz-amber-line); border-left-color: var(--hz-amber); }
+:root[data-theme^="hazard"] .pb-kb.dead { border: 1px dashed var(--hz-red-line); border-left: 4px solid var(--hz-red); background: var(--hz-panel); }
+:root[data-theme^="hazard"] .pb-kb.dead .pb-kb-head { color: var(--hz-red-text); }
+:root[data-theme^="hazard"] .pb-kb.dead .pb-kb-q { color: var(--hz-muted); }
+:root[data-theme^="hazard"] .pb-kb.dead .pb-kb-a { color: var(--hz-muted); }
+:root[data-theme^="hazard"] .pb-kbmark { background: var(--hz-orange); color: var(--hz-on-orange); font-weight: 700; box-shadow: none; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%); padding-right: 9px; }
+:root[data-theme^="hazard"] .pb-kb-row { border-left-color: var(--hz-orange); }
+:root[data-theme^="hazard"] .pb-kb-row.on { box-shadow: none; background: var(--hz-orange-soft); }
+:root[data-theme^="hazard"] .kb-boards { border-top: 1px solid var(--hz-line); padding-top: 10px; }
+:root[data-theme^="hazard"] .kb-peek .kb-detail { clip-path: none; background-image: none; border: 0; }

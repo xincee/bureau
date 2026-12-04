@@ -6,6 +6,8 @@ import type { Rule, NewRule, FilePlan, RuleLogRec, QueueItem, Condition, Action,
 import type { PublishRecord, NewPublishRecord, PublishStatus } from '../core/publish';
 import type { VaultEntrySummary, VaultEntry, EntryInput, GenOptions } from '../core/vault';
 import type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput, KbOwner, KbSort } from '../core/knowledge';
+import type { Board, BoardItem, BoardEdge, Viewport, ProjectRec, ProjectHit, KbCard } from '../core/projects';
+import type { KbPrefill, CardPrefill } from '../core/kbcanvas';
 import type { AskResult, EntryHit, PassageHit } from '../core/kbsearch';
 import type { AiAnswer, ContextItem } from '../core/kbai';
 import type { AiConfig } from '../core/ai';
@@ -22,6 +24,22 @@ export type { FileRow, QueryFilter, RootRec, SmartFolder, AppConfig, VersionGrou
 export type { TagInfo, UnfinishedKind, MetaSnapshot, ContentMode, TriageKey, ReminderItem, NewReminder, Rule, NewRule, FilePlan, RuleLogRec, QueueItem, Condition, Action, Trigger, Change };
 export type { PublishRecord, NewPublishRecord, PublishStatus, VaultEntrySummary, VaultEntry, EntryInput, GenOptions };
 export type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput, KbOwner, KbSort, AskResult, EntryHit, PassageHit, AiAnswer, ContextItem, AiConfig, HandbookOptions };
+export type { Board, BoardItem, BoardEdge, Viewport, ProjectRec, ProjectHit, KbCard, KbPrefill, CardPrefill };
+export type Confidence = 'high' | 'medium' | 'low';
+export type BoardData = Board & { fileState: Record<number, 'ok' | 'offline' | 'missing'> };
+export interface AiRequest { kind: 'ask' | 'summary' | 'extract' | 'classify'; fileIds?: number[]; projectId?: number; question?: string }
+export interface AiPreview {
+  host: string; model: string; provider: string;
+  files: { fileId: number; name: string; chars: number; total: number; truncated: boolean }[];
+  excluded: { id: number; name: string; reason: string }[];
+  project: { name: string; noteChars: number; canvasChars: number } | null;
+  totalChars: number; requests: number; sample: string; consented: boolean;
+}
+export interface AiResult {
+  kind: AiRequest['kind']; text: string; cites?: number[]; files?: { id: number; name: string }[];
+  excluded: { id: number; name: string; reason: string }[];
+  results: { fileId: number; name: string; added: number; items: { label: string; value: string; confidence: Confidence; reason: string; quote?: string }[]; error?: string }[];
+}
 export type { ApplyFileAnalysisItem, FileAiConfidence, FileAiOwner, FileAnalysisBatchResult, FileAnalysisPreviewItem, FileAnalysisResult };
 export type { DailySummary, DailyDriveStat, DailyReminderBrief };
 export type { OnboardingTemplate, OnboardingTemplateId, OwnerGuess, QuickFolderOption, OnboardingSummary, OnboardingResult };
@@ -58,6 +76,7 @@ export interface Dashboard {
   queue: number;
   content: ContentStatus;
   rules: number;
+  projects: ProjectRec[];
   kb: KbCounts;
 }
 
@@ -81,6 +100,8 @@ export interface AppState {
   vault: Omit<VaultStatus, 'idleMinutes' | 'clipboardSeconds'>;
   platforms: string[];
   migratedFrom: { schema: number; backup: string | null } | null;
+  projects: ProjectRec[];
+  archivedProjects: number;
   kb: KbCounts;
   kbTypes: string[];
   ai: { enabled: boolean; ready: boolean };
@@ -93,6 +114,7 @@ export interface FileDetail {
   suggestions: { fieldId: number; fieldName: string; value: string; source: string }[];
   group: VersionGroupInfo | null;
   dupes: { id: number; path: string }[];
+  projects: { id: number; name: string; status: string; itemId: string }[];
 }
 
 export interface Proposal {
@@ -254,6 +276,34 @@ export const api = {
   aiFileAnalyzePreview: (fileIds: number[]) => call<{ files: FileAnalysisPreviewItem[]; skipped: number; isLocal: boolean }>('aiFileAnalyzePreview', fileIds),
   aiAnalyzeFiles: (fileIds: number[], opts: { includeImages?: boolean } = {}) => call<FileAnalysisBatchResult>('aiAnalyzeFiles', fileIds, opts),
   aiApplyFileAnalyses: (items: ApplyFileAnalysisItem[]) => call<{ applied: number; queued: number; rootIds: number[] }>('aiApplyFileAnalyses', items),
+  // ---- projects (board/canvas + notes)
+  listProjects: (archived = false) => call<ProjectRec[]>('listProjects', archived),
+  allProjects: () => call<ProjectRec[]>('allProjects'),
+  getProject: (id: number) => call<ProjectRec | null>('getProject', id),
+  createProject: (name: string, description = '', fileIds: number[] = []) => call<ProjectRec>('createProject', name, description, fileIds),
+  updateProject: (id: number, patch: { name?: string; description?: string; color?: string }) => call<ProjectRec>('updateProject', id, patch),
+  archiveProject: (id: number, archived: boolean) => call<ProjectRec>('archiveProject', id, archived),
+  deleteProject: (id: number) => call('deleteProject', id),
+  getBoard: (id: number) => call<BoardData>('getBoard', id),
+  saveBoard: (id: number, b: { items: BoardItem[]; edges: BoardEdge[]; viewport?: Viewport | null }) => call<{ items: number; edges: number }>('saveBoard', id, b),
+  saveViewport: (id: number, vp: Viewport) => call<void>('saveViewport', id, vp),
+  addToProject: (id: number, fileIds: number[], at?: { x: number; y: number }) => call<{ added: number; skipped: number; itemIds: string[] }>('addToProject', id, fileIds, at),
+  projectsForFile: (fileId: number) => call<{ id: number; name: string; status: string; itemId: string }[]>('projectsForFile', fileId),
+  getProjectNote: (id: number) => call<{ body: string; updatedAt: number | null }>('getProjectNote', id),
+  saveProjectNote: (id: number, body: string) => call<{ body: string; updatedAt: number | null }>('saveProjectNote', id, body),
+  noteFiles: (id: number) => call<FileRow[]>('noteFiles', id),
+  searchProjects: (q: string) => call<ProjectHit[]>('searchProjects', q),
+  fileIdsByPaths: (paths: string[]) => call<{ ids: number[]; missing: string[] }>('fileIdsByPaths', paths),
+  exportProject: (id: number, opts: { thumbnails?: boolean; snapshot?: string | null }) => call<string | null>('exportProject', id, opts),
+  // ---- 画布 ↔ 知识库
+  kbFromCards: (projectId: number, itemIds: string[]) => call<CardPrefill>('kbFromCards', projectId, itemIds),
+  kbFromText: (text: string, fileIds: number[] = [], opts: { question?: string; quote?: string } = {}) => call<KbPrefill>('kbFromText', text, fileIds, opts),
+  kbAddToProject: (projectId: number, entryIds: number[], at?: { x: number; y: number }) => call<{ added: number; skipped: number; itemIds: string[] }>('kbAddToProject', projectId, entryIds, at),
+  projectsForEntry: (entryId: number) => call<{ id: number; name: string; status: string; itemId: string }[]>('projectsForEntry', entryId),
+  kbQuick: (q: string, limit = 8) => call<{ id: number; question: string; type: string; owner: KbOwner; stale: boolean }[]>('kbQuick', q, limit),
+  aiPreview: (req: AiRequest) => call<AiPreview>('aiPreview', req),
+  aiRun: (runId: string, req: AiRequest) => call<AiResult>('aiRun', runId, req),
+  aiCancel: (runId: string) => call('aiCancel', runId),
   // ---- v0.5 PRD v5 Batch 1
   dailySummary: () => call<DailySummary>('dailySummary'),
   inboxFromPath: (filePath: string) => call<{ file: FileRow; added: boolean }>('inboxFromPath', filePath),

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AiError, aiReady, chat, DEFAULT_AI, KeyStore, normalizeAiConfig, parseJsonReply, validateAiConfig, type Crypt, type FetchLike } from '../src/core/ai';
+import { AiError, aiReady, askMessages, buildContext, chat, DEFAULT_AI, extractedPoints, KeyStore, normalizeAiConfig, parseJsonReply, pickText, questionTerms, summaryMessages, validateAiConfig, type AiFile, type Crypt, type FetchLike } from '../src/core/ai';
 import { answerContext, answerMessages, draftBatches, draftMessages, groundAnswer, MAX_BATCHES, parseDrafts, proposalToInput, runAnswer, runDraft, type DraftFile } from '../src/core/kbai';
 import { ask } from '../src/core/kbsearch';
 import { listEntries, saveEntry } from '../src/core/knowledge';
@@ -254,5 +254,35 @@ describe('AI 回答', () => {
     expect(groundAnswer('一般来说付款方式是信用证。', items)).toEqual({ text: '', cited: [], found: false, reason: 'uncited' });
     expect(groundAnswer('付款方式是信用证 [7]。', items)).toMatchObject({ found: false, reason: 'uncited' });
     expect(groundAnswer('付款方式是 T/T ［1］', items)).toEqual({ text: '付款方式是 T/T [1]', cited: [1], found: true, reason: '' });
+  });
+});
+
+describe('AI project/context helpers', () => {
+  it('picks relevant text chunks, shares context budget, builds project messages and verifies extractions', () => {
+    expect(pickText('短文本', 100)).toEqual({ text: '短文本', truncated: false });
+    const long = `${'开头：销售合同 甲方 沙特客户。'.padEnd(700, '。')}${'无关内容。'.repeat(700)}付款方式：30% 定金，70% 见提单副本。${'无关内容。'.repeat(700)}`;
+    const picked = pickText(long, 1500, '付款方式是什么');
+    expect(picked.truncated).toBe(true);
+    expect(picked.text).toContain('开头：销售合同');
+    expect(picked.text).toContain('付款方式：30% 定金');
+    expect(questionTerms('付款 RY26-0835')).toEqual(expect.arrayContaining(['付款', 'ry26-0835']));
+
+    const files: AiFile[] = [
+      { id: 3, name: '报价单_v2.xlsx', category: '合同单据', fields: { 对方: 'ACME' }, tags: ['沙特'], text: '单价 128'.repeat(10) },
+      { id: 9, name: '合同.docx', category: null, fields: {}, tags: [], text: 'x'.repeat(20000) },
+    ];
+    const ctx = buildContext(files, 4000);
+    expect(ctx.text).toContain('[#3] 文件「报价单_v2.xlsx」');
+    expect(ctx.parts.find((x) => x.fileId === 3)!.truncated).toBe(false);
+    expect(ctx.parts.find((x) => x.fileId === 9)!.truncated).toBe(true);
+    expect(askMessages(ctx.text, '付款方式', { name: '沙特A', note: '重点跟进' })[1].content).toContain('项目「沙特A」');
+    expect(summaryMessages(ctx.text, { name: '沙特A', note: '笔记', canvas: '便签' })[1].content).toContain('画布上的便签');
+
+    const text = '销售合同\n买方：ACME Trading LLC\n签订日期：2026年11月3日';
+    const pts = extractedPoints({ 对方: 'ACME Trading LLC', 签约日期: '2026年11月3日', 付款方式: '信用证', 依据: { 签约日期: '签订日期：2026年11月3日' } }, text, '合同.docx');
+    const by = Object.fromEntries(pts.map((p) => [p.key, p]));
+    expect(by.对方.confidence).toBe('medium');
+    expect(by.签约日期.value).toBe('2026-11-03');
+    expect(by.付款方式.confidence).toBe('low');
   });
 });

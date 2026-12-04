@@ -290,3 +290,155 @@ export function parseJsonReply(s: string): any {
   }
   throw new AiError('AI 的回答格式不对（JSON 不完整），可以再试一次', 'bad');
 }
+
+// ---------------------------------------------------------------- context & project helpers
+
+export interface AiFile {
+  id: number;
+  name: string;
+  category: string | null;
+  /** Field values by name (display form). */
+  fields: Record<string, string>;
+  tags: string[];
+  text: string;
+}
+
+export interface ContextPart {
+  fileId: number;
+  name: string;
+  /** Characters of document text included. */
+  chars: number;
+  total: number;
+  truncated: boolean;
+}
+
+/** Search-ish terms of a question: Latin words / numbers and Chinese bigrams. */
+export function questionTerms(q: string): string[] {
+  const out = new Set<string>();
+  for (const w of q.toLowerCase().match(/[a-z0-9][a-z0-9.-]{1,}/g) ?? []) out.add(w);
+  for (const run of q.match(/[一-鿿]{2,}/g) ?? []) for (let i = 0; i < run.length - 1; i++) out.add(run.slice(i, i + 2));
+  return [...out];
+}
+
+/**
+ * Pick text for one file within `budget` characters: whole text when it fits, otherwise the chunks that best match
+ * the question (in their original order), always including the beginning (titles, parties, numbers).
+ */
+export function pickText(text: string, budget: number, question = '', chunkSize = 700): { text: string; truncated: boolean } {
+  const t = text.trim();
+  if (t.length <= budget) return { text: t, truncated: false };
+  if (budget <= 0) return { text: '', truncated: true };
+  const chunks: string[] = [];
+  for (let i = 0; i < t.length; i += chunkSize) chunks.push(t.slice(i, i + chunkSize));
+  const terms = questionTerms(question);
+  const score = (c: string) => terms.reduce((n, w) => n + (c.toLowerCase().split(w).length - 1), 0);
+  const ranked = chunks.map((c, i) => ({ i, s: i === 0 ? Number.MAX_SAFE_INTEGER : score(c) })).sort((a, b) => b.s - a.s || a.i - b.i);
+  const keep = new Set<number>();
+  let used = 0;
+  for (const r of ranked) {
+    if (used + chunks[r.i].length > budget) continue;
+    keep.add(r.i);
+    used += chunks[r.i].length;
+  }
+  const parts: string[] = [];
+  let last = -1;
+  for (let i = 0; i < chunks.length; i++) {
+    if (!keep.has(i)) continue;
+    if (last >= 0 && i !== last + 1) parts.push('…（中间省略）…');
+    parts.push(chunks[i]);
+    last = i;
+  }
+  if (last < chunks.length - 1) parts.push('…（后面省略）');
+  return { text: parts.join('\n'), truncated: true };
+}
+
+/** Context block for several files within a total budget (shared fairly; short files leave room for long ones). */
+export function buildContext(files: AiFile[], budget: number, question = ''): { text: string; parts: ContextPart[] } {
+  const parts: ContextPart[] = [];
+  const blocks: string[] = [];
+  let left = budget;
+  const order = [...files].sort((a, b) => a.text.length - b.text.length);
+  const alloc = new Map<number, number>();
+  order.forEach((f, i) => {
+    const share = Math.floor(left / (order.length - i));
+    const take = Math.min(f.text.trim().length, share);
+    alloc.set(f.id, take);
+    left -= take;
+  });
+  for (const f of files) {
+    const pick = pickText(f.text, alloc.get(f.id) ?? 0, question);
+    const meta = [f.category ? `类别：${f.category}` : '', ...Object.entries(f.fields).filter(([, v]) => v).map(([k, v]) => `${k}：${v}`), f.tags.length ? `标签：${f.tags.join('、')}` : ''].filter(Boolean).join('；');
+    blocks.push(`[#${f.id}] 文件「${f.name}」${meta ? `（${meta}）` : ''}\n${pick.text ? `内容：\n${pick.text}` : '（没有提取到文字，只有文件名和资料）'}`);
+    parts.push({ fileId: f.id, name: f.name, chars: pick.text.length, total: f.text.trim().length, truncated: pick.truncated });
+  }
+  return { text: blocks.join('\n\n---\n\n'), parts };
+}
+
+const SYS_BASE = '你是「素库」里的助手，帮一家锻造轮毂工厂的老板看他自己的文件（合同、报价、视频说明、社媒素材等）。只根据提供的资料回答；资料里没有的就说「资料里没有」，不要编造。回答用简体中文，简洁、分点。';
+
+export function askMessages(context: string, question: string, project?: { name: string; note: string }): ChatMessage[] {
+  return [
+    { role: 'system', content: `${SYS_BASE}\n引用某个文件的内容时，在句末用 [#文件编号] 标出来源，例如 [#12]。` },
+    { role: 'user', content: `${project ? `项目「${project.name}」${project.note ? `\n项目笔记：\n${project.note}` : ''}\n\n` : ''}资料：\n${context}\n\n问题：${question}` },
+  ];
+}
+
+export function summaryMessages(context: string, project: { name: string; note: string; canvas: string }): ChatMessage[] {
+  return [
+    { role: 'system', content: `${SYS_BASE}\n引用文件时用 [#文件编号] 标出来源。` },
+    { role: 'user', content: `请总结项目「${project.name}」：现在的进展、关键数字和日期、还没做完的事、需要注意的风险。控制在 300 字以内，适合贴在项目画布上的一张便签。\n${project.note ? `\n项目笔记：\n${project.note}\n` : ''}${project.canvas ? `\n画布上的便签：\n${project.canvas}\n` : ''}\n项目里的文件：\n${context}` },
+  ];
+}
+
+export const EXTRACT_KEYS = ['对方', '金额', '签约日期', '到期日', '交货日期', '付款方式', '订单号'] as const;
+
+export function extractMessages(context: string): ChatMessage[] {
+  return [
+    { role: 'system', content: `${SYS_BASE}\n你只输出 JSON，不要输出其它文字。` },
+    {
+      role: 'user',
+      content: `从下面的合同/报价/PI 里提取要点，按这个 JSON 格式输出（没有的填空字符串，日期用 YYYY-MM-DD）：
+{"对方":"对方单位名称","金额":"总金额和币种，如 USD 56,660","签约日期":"","到期日":"合同/报价有效期截止日","交货日期":"","付款方式":"","订单号":"","依据":{"对方":"原文里的一小段","金额":"原文里的一小段","签约日期":"…","到期日":"…","交货日期":"…","付款方式":"…","订单号":"…"}}
+
+${context}`,
+    },
+  ];
+}
+
+const squash = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+
+export interface ExtractedPoint {
+  key: (typeof EXTRACT_KEYS)[number];
+  value: string;
+  confidence: 'high' | 'medium' | 'low';
+  reason: string;
+  /** The words of the document this value was read from ('' when they were not found there). */
+  quote: string;
+}
+
+/**
+ * Turn the extraction JSON into field suggestions. An AI value is at most 中 — and only when its quoted evidence (or the
+ * value itself) really appears in the document text; otherwise 低. Dates must be valid YYYY-MM-DD.
+ */
+export function extractedPoints(j: any, sourceText: string, fileName: string): ExtractedPoint[] {
+  const out: ExtractedPoint[] = [];
+  const src = squash(sourceText);
+  for (const key of EXTRACT_KEYS) {
+    let v = String(j?.[key] ?? '').trim();
+    if (!v || /^(无|没有|未知|n\/a|null)$/i.test(v)) continue;
+    if (/日期|到期日/.test(key)) {
+      const m = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/.exec(v);
+      if (!m) continue;
+      v = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    }
+    const ev = String(j?.依据?.[key] ?? '').trim();
+    const found = (ev && src.includes(squash(ev))) || src.includes(squash(v));
+    const quote = ev && src.includes(squash(ev)) ? ev : found ? v : '';
+    out.push({
+      key, value: v.slice(0, 200), confidence: found ? 'medium' : 'low',
+      reason: found ? `AI 从「${fileName}」的文字里读出（原文：「${quote.slice(0, 40)}」）` : `AI 读出，但在原文里没找到对应的字，请核对`,
+      quote,
+    });
+  }
+  return out;
+}

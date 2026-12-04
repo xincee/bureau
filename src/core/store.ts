@@ -262,6 +262,15 @@ CREATE INDEX IF NOT EXISTS ix_kb_sources_file ON kb_sources(file_id);
 CREATE TABLE IF NOT EXISTS kb_tags (entry_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY(entry_id, tag_id));
 `;
 
+/** Tables for projects (canvas + note), ported from the B-line with Wave 2 extension columns. */
+const SCHEMA_PROJECTS = `
+CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT DEFAULT '', status TEXT DEFAULT 'active', color TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER, archived_at INTEGER, viewport TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS project_items (id TEXT NOT NULL, project_id INTEGER NOT NULL, type TEXT NOT NULL, file_id INTEGER, file_name TEXT DEFAULT '', file_path TEXT DEFAULT '', x REAL DEFAULT 0, y REAL DEFAULT 0, w REAL DEFAULT 200, h REAL DEFAULT 160, z INTEGER DEFAULT 0, color TEXT DEFAULT '', text TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER, PRIMARY KEY (project_id, id));
+CREATE INDEX IF NOT EXISTS ix_pitems_file ON project_items(file_id);
+CREATE TABLE IF NOT EXISTS project_edges (id TEXT NOT NULL, project_id INTEGER NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL, label TEXT DEFAULT '', arrow TEXT DEFAULT 'end', color TEXT DEFAULT '', PRIMARY KEY (project_id, id));
+CREATE TABLE IF NOT EXISTS project_notes (project_id INTEGER PRIMARY KEY, body TEXT DEFAULT '', updated_at INTEGER);
+`;
+
 let sqlPromise: Promise<SqlJsStatic> | null = null;
 export function loadSql(wasmPath: string): Promise<SqlJsStatic> {
   if (!sqlPromise) {
@@ -342,6 +351,7 @@ export class Store {
     }
     this.migrateV2();
     this.migrateV4();
+    this.migrateProjects();
     this.setKv('schema', String(SCHEMA_VERSION));
   }
 
@@ -370,6 +380,16 @@ export class Store {
   /** v0.2 → v0.4: new tables only (知识库). No existing table or row is changed. */
   private migrateV4() {
     this.db.exec(SCHEMA_V4);
+  }
+
+  /** Projects (canvas + notes) and idempotent Wave 1/2 columns. Runs unconditionally so existing v4 DBs also upgrade. */
+  private migrateProjects() {
+    this.db.exec(SCHEMA_PROJECTS);
+    this.addColumn('project_items', 'kb_id', 'INTEGER');
+    this.db.exec('CREATE INDEX IF NOT EXISTS ix_pitems_kb ON project_items(kb_id)');
+    this.addColumn('project_items', 'meta_json', "TEXT DEFAULT ''");
+    this.addColumn('project_edges', 'kind', "TEXT DEFAULT 'normal'");
+    this.addColumn('project_edges', 'meta_json', "TEXT DEFAULT ''");
   }
 
   // ---------------------------------------------------------------- low level
@@ -527,6 +547,8 @@ export class Store {
       // Reminders and publish history outlive the index entry (kept, just unlinked from the file).
       this.db.run('UPDATE reminders SET file_id = NULL WHERE file_id = ?', [id]);
       this.db.run('UPDATE publish_records SET file_id = NULL WHERE file_id = ?', [id]);
+      // project canvases keep the card (shown as "no longer in the index") with the last known name/path.
+      this.db.run("UPDATE project_items SET file_id = NULL, file_name = COALESCE((SELECT name FROM files WHERE id = ?), file_name), file_path = COALESCE((SELECT path FROM files WHERE id = ?), file_path) WHERE file_id = ?", [id, id, id]);
       this.db.run('DELETE FROM organize_queue WHERE file_id = ?', [id]);
       this.db.run('DELETE FROM rule_runs WHERE file_id = ?', [id]);
       // v0.4: knowledge entries keep the source (shown as missing) with the file's last known name and path.
