@@ -1,0 +1,78 @@
+{
+  "name": "suku",
+  "productName": "素库",
+  "version": "0.4.1",
+  "description": "素库 - 工厂素材与文件管理（Windows 桌面版）",
+  "author": "Suku",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "start": "npm run build && electron .",
+    "e2e": "node scripts/build.mjs && xvfb-run -a -s '-screen 0 1600x1000x24' node e2e/smoke.mjs",
+    "dist:win": "node scripts/build.mjs && electron-builder --win dir --x64 && node scripts/package-zip.mjs"
+  },
+  "devDependencies": {
+    "@tesseract.js-data/chi_sim": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/sql.js": "^1.16.1",
+    "chokidar": "^6.0.0",
+    "docx": "^9.16.2",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.3",
+    "hash-wasm": "^4.13.0",
+    "kdbxweb": "^2.1.1",
+    "pdfjs-dist": "^6.5.438",
+    "playwright-core": "^1.65.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sql.js": "^1.17.0",
+    "tesseract.js": "^7.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "build": {
+    "appId": "com.suku.desktop",
+    "productName": "素库",
+    "copyright": "素库",
+    "directories": {
+      "output": "out",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "nodeGypRebuild": false,
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ]
+    }
+  }
+}

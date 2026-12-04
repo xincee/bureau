@@ -1,0 +1,14 @@
+Fonts bundled for the hazard themes (the standard theme uses system fonts only).
+
+NotoSerifSC-Black.subset.woff2
+  Noto Serif SC Black (Source Han Serif, Simplified Chinese), (c) 2017-2024 Adobe (http://www.adobe.com/).
+  SIL Open Font License 1.1 - see OFL-NotoSerifSC.txt.
+  Source: https://github.com/notofonts/noto-cjk  Serif/SubsetOTF/SC/NotoSerifSC-Black.otf
+  Modified: subset to ASCII, Latin-1, CJK punctuation and the 6763 GB2312 characters (7630 characters in all)
+  and converted to WOFF2 with fontTools (pyftsubset --flavor=woff2 --no-hinting --desubroutinize).
+  Used for headings. Characters outside the subset fall back to the system serif / sans font.
+
+JetBrainsMono-Regular.woff2, JetBrainsMono-Bold.woff2
+  JetBrains Mono, (c) 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono).
+  SIL Open Font License 1.1 - see OFL-JetBrainsMono.txt. Unmodified web fonts from fonts/webfonts/.
+  Used for numbers and read-outs.
