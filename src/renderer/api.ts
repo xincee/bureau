@@ -6,7 +6,16 @@ import type { Rule, NewRule, FilePlan, RuleLogRec, QueueItem, Condition, Action,
 import type { PublishRecord, NewPublishRecord, PublishStatus } from '../core/publish';
 import type { VaultEntrySummary, VaultEntry, EntryInput, GenOptions } from '../core/vault';
 import type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput, KbOwner, KbSort } from '../core/knowledge';
-import type { Board, BoardItem, BoardEdge, Viewport, ProjectRec, ProjectHit, KbCard } from '../core/projects';
+import {
+  BOARD_PERSPECTIVES, RELATION_TYPES, computeSourceHash, isDerivedCardStale,
+  type Board, type BoardItem, type BoardEdge, type BoardItemMeta, type BoardEdgeMeta, type EdgeKind,
+  type RelationType, type BoardPerspective, type Viewport, type ProjectRec, type ProjectHit, type KbCard,
+} from '../core/projects';
+import type {
+  AnalyzeRelationOpts, AnalyzeSynthesisOpts, BoardCardContext, ConflictResolution, DiscoverySuggestion,
+  HarvestAnalyzeResult, HarvestApplyItem, HarvestApplyResult, HarvestCandidate, HarvestScope, HarvestSourceRef,
+  RelationAnalyzeResponse, RelationResult, SynthesisAnalyzeResponse, SynthesisResult,
+} from '../core/boardai';
 import type { KbPrefill, CardPrefill } from '../core/kbcanvas';
 import type { AskResult, EntryHit, PassageHit } from '../core/kbsearch';
 import type { AiAnswer, ContextItem } from '../core/kbai';
@@ -24,7 +33,13 @@ export type { FileRow, QueryFilter, RootRec, SmartFolder, AppConfig, VersionGrou
 export type { TagInfo, UnfinishedKind, MetaSnapshot, ContentMode, TriageKey, ReminderItem, NewReminder, Rule, NewRule, FilePlan, RuleLogRec, QueueItem, Condition, Action, Trigger, Change };
 export type { PublishRecord, NewPublishRecord, PublishStatus, VaultEntrySummary, VaultEntry, EntryInput, GenOptions };
 export type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput, KbOwner, KbSort, AskResult, EntryHit, PassageHit, AiAnswer, ContextItem, AiConfig, HandbookOptions };
-export type { Board, BoardItem, BoardEdge, Viewport, ProjectRec, ProjectHit, KbCard, KbPrefill, CardPrefill };
+export type { Board, BoardItem, BoardEdge, BoardItemMeta, BoardEdgeMeta, EdgeKind, RelationType, BoardPerspective, Viewport, ProjectRec, ProjectHit, KbCard, KbPrefill, CardPrefill };
+export type {
+  AnalyzeRelationOpts, AnalyzeSynthesisOpts, BoardCardContext, ConflictResolution, DiscoverySuggestion,
+  HarvestAnalyzeResult, HarvestApplyItem, HarvestApplyResult, HarvestCandidate, HarvestScope, HarvestSourceRef,
+  RelationAnalyzeResponse, RelationResult, SynthesisAnalyzeResponse, SynthesisResult,
+};
+export { BOARD_PERSPECTIVES, RELATION_TYPES, computeSourceHash, isDerivedCardStale };
 export type Confidence = 'high' | 'medium' | 'low';
 export type BoardData = Board & { fileState: Record<number, 'ok' | 'offline' | 'missing'> };
 export interface AiRequest { kind: 'ask' | 'summary' | 'extract' | 'classify'; fileIds?: number[]; projectId?: number; question?: string }
@@ -304,6 +319,14 @@ export const api = {
   aiPreview: (req: AiRequest) => call<AiPreview>('aiPreview', req),
   aiRun: (runId: string, req: AiRequest) => call<AiResult>('aiRun', runId, req),
   aiCancel: (runId: string) => call('aiCancel', runId),
+  // ---- 看板 AI
+  boardHarvestAnalyze: (projectId: number, scope: HarvestScope) => call<HarvestAnalyzeResult>('boardHarvestAnalyze', projectId, scope),
+  boardHarvestApply: (projectId: number, items: HarvestApplyItem[]) => call<HarvestApplyResult>('boardHarvestApply', projectId, items),
+  boardAnalyzeRelation: (projectId: number, fromId: string, toId: string, opts: AnalyzeRelationOpts = {}) => call<RelationAnalyzeResponse>('boardAnalyzeRelation', projectId, fromId, toId, opts),
+  boardAnalyzeSynthesis: (projectId: number, sourceItemIds: string[], opts: AnalyzeSynthesisOpts = {}) => call<SynthesisAnalyzeResponse>('boardAnalyzeSynthesis', projectId, sourceItemIds, opts),
+  boardDiscoverConnections: (projectId: number) => call<DiscoverySuggestion[]>('boardDiscoverConnections', projectId),
+  boardPromoteCardPrefill: (projectId: number, cardId: string) => call<CardPrefill>('boardPromoteCardPrefill', projectId, cardId),
+  boardUpdateItemMeta: (projectId: number, itemId: string, patch: Partial<BoardItemMeta>) => call<BoardItem>('boardUpdateItemMeta', projectId, itemId, patch),
   // ---- v0.5 PRD v5 Batch 1
   dailySummary: () => call<DailySummary>('dailySummary'),
   inboxFromPath: (filePath: string) => call<{ file: FileRow; added: boolean }>('inboxFromPath', filePath),

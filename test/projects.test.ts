@@ -70,7 +70,7 @@ describe('projects', () => {
     });
     b = getBoard(store, p.id);
     expect(b.items).toHaveLength(5);
-    expect(b.edges).toEqual([{ id: 'e1', from: a.id, to: c.id, label: '先后', arrow: 'end', color: '' }]); // edge to a missing card dropped
+    expect(b.edges).toEqual([{ id: 'e1', from: a.id, to: c.id, label: '先后', arrow: 'end', color: '', kind: 'normal', meta: null }]); // edge to a missing card dropped
     expect(b.viewport).toEqual({ x: 10, y: 20, zoom: 0.8 });
     expect(frameOf(b.items.find((i) => i.id === a.id)!, b.items.filter((i) => i.type === 'frame'))?.text).toBe('装车视频');
     expect(() => saveBoard(store, p.id, { items: [{ id: 'bad id!', type: 'note' }], edges: [] })).toThrow('卡片编号');

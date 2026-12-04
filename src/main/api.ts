@@ -26,6 +26,7 @@ import { RootWatcher } from './watcher';
 import type { ShellMenuStatus } from './shellMenu';
 import { aiReady, AiError, askMessages, buildContext, chat, extractedPoints, extractMessages, isLoopback, KeyStore, listModels, normalizeAiConfig, summaryMessages, validateAiConfig, type AiConfig, type AiFile, type ChatMessage, type Crypt } from '../core/ai';
 import * as projects from '../core/projects';
+import * as boardai from '../core/boardai';
 import { exportProjectDocx } from '../core/exportDocx';
 import { notePlainText } from '../core/notes';
 import { prefillFromCards, prefillFromText } from '../core/kbcanvas';
@@ -1040,7 +1041,8 @@ export class Api {
     const c = this.aiConfig();
     if (!aiReady(c)) throw new AiError('AI 未开启。请先在 设置 → AI 模型 里填写并打开', 'off');
     const key = this.aiKeys().get();
-    return (messages) => chat({ baseUrl: c.baseUrl, model: c.model, key, messages });
+    const timeoutMs = isLoopback(c.baseUrl) ? 240_000 : 120_000;
+    return (messages) => chat({ baseUrl: c.baseUrl, model: c.model, key, messages, timeoutMs });
   }
   aiStatus() {
     const config = this.aiConfig();
@@ -1069,7 +1071,8 @@ export class Api {
     const problem = validateAiConfig(c);
     if (problem) throw new Error(problem);
     const t0 = Date.now();
-    const reply = await chat({ baseUrl: c.baseUrl, model: c.model, key: typedKey.trim() || this.aiKeys().get(), messages: [{ role: 'user', content: '请只回复两个字：收到' }], maxTokens: 20, timeoutMs: 30000 });
+    const timeoutMs = isLoopback(c.baseUrl) ? 240_000 : 30_000;
+    const reply = await chat({ baseUrl: c.baseUrl, model: c.model, key: typedKey.trim() || this.aiKeys().get(), messages: [{ role: 'user', content: '请只回复两个字：收到' }], maxTokens: 20, timeoutMs });
     return { ms: Date.now() - t0, reply: reply.trim().slice(0, 60), model: c.model };
   }
   async aiListModels(draft?: { baseUrl?: string }, typedKey = ''): Promise<string[]> {
@@ -1608,6 +1611,41 @@ export class Api {
     return list.sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(1, Math.min(30, limit))).map((e) => ({ id: e.id, question: e.question, type: e.type, owner: e.owner, stale: e.stale }));
   }
 
+  // ------------------------------------------------------------------ 看板 AI（收割 / 关联 / 综合 / 发现 / 升格）
+  async boardHarvestAnalyze(projectId: number, scope: boardai.HarvestScope) {
+    const send = this.aiChat();
+    return boardai.harvestBoardKnowledge(this.store, this.content, projectId, scope, send);
+  }
+  boardHarvestApply(projectId: number, items: boardai.HarvestApplyItem[]) {
+    const res = boardai.applyBoardHarvest(this.store, projectId, items ?? []);
+    this.store.save();
+    return res;
+  }
+  async boardAnalyzeRelation(projectId: number, fromId: string, toId: string, opts: boardai.AnalyzeRelationOpts = {}) {
+    const send = this.aiChat();
+    const res = await boardai.analyzePairRelation(this.store, this.content, projectId, fromId, toId, opts, send);
+    if (!res.locked) this.store.save();
+    return res;
+  }
+  async boardAnalyzeSynthesis(projectId: number, sourceItemIds: string[], opts: boardai.AnalyzeSynthesisOpts = {}) {
+    const send = this.aiChat();
+    const res = await boardai.analyzeMultiSynthesis(this.store, this.content, projectId, sourceItemIds ?? [], opts, send);
+    if (!res.locked) this.store.save();
+    return res;
+  }
+  async boardDiscoverConnections(projectId: number) {
+    const send = this.aiChat();
+    return boardai.discoverBoardConnections(this.store, this.content, projectId, send);
+  }
+  boardPromoteCardPrefill(projectId: number, cardId: string) {
+    return boardai.promoteDerivedCardToKb(this.store, this.content, projectId, cardId);
+  }
+  boardUpdateItemMeta(projectId: number, itemId: string, patch: Partial<projects.BoardItemMeta>) {
+    const updated = projects.updateBoardItemMeta(this.store, projectId, itemId, patch ?? {});
+    this.store.save();
+    return updated;
+  }
+
   // ------------------------------------------------------------------ 问 AI (project ask / summary)
   private aiGather(req: AiRequest) {
     let ids = [...new Set(req.fileIds ?? [])];
@@ -1689,7 +1727,8 @@ export class Api {
     const ctrl = new AbortController();
     this.aiRuns.get(runId)?.abort();
     this.aiRuns.set(runId, ctrl);
-    const send = (messages: ChatMessage[]) => chat({ baseUrl: c.baseUrl, model: c.model, key, messages, signal: ctrl.signal });
+    const timeoutMs = isLoopback(c.baseUrl) ? 240_000 : 120_000;
+    const send = (messages: ChatMessage[]) => chat({ baseUrl: c.baseUrl, model: c.model, key, messages, signal: ctrl.signal, timeoutMs });
     try {
       if (req.kind === 'extract') {
         const results: { fileId: number; name: string; added: number; items: { label: string; value: string; confidence: 'high' | 'medium' | 'low'; reason: string; quote?: string }[]; error?: string }[] = [];
