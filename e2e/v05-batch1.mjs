@@ -18,12 +18,10 @@ const exportDir = path.join(runDir, 'exports');
 const shotsDir = path.join(appDir, 'release', process.env.SUKU_V05_SHOTS_DIR || 'shots-v0.4.2');
 
 fs.rmSync(runDir, { recursive: true, force: true });
-fs.rmSync(shotsDir, { recursive: true, force: true });
 fs.mkdirSync(workDir, { recursive: true });
 fs.mkdirSync(outsideDir, { recursive: true });
 fs.mkdirSync(dataDir, { recursive: true });
 fs.mkdirSync(exportDir, { recursive: true });
-fs.mkdirSync(shotsDir, { recursive: true });
 
 const results = [];
 const check = (name, ok, extra = '') => {
@@ -90,6 +88,8 @@ const launchApp = (extraArgs = []) => electron.launch({
 let app = await launchApp();
 try {
   let page = await app.firstWindow();
+  fs.rmSync(shotsDir, { recursive: true, force: true });
+  fs.mkdirSync(shotsDir, { recursive: true });
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
   page.on('console', (m) => m.type() === 'error' && console.log('CONSOLE', m.text()));
   await page.setViewportSize({ width: 1440, height: 900 }).catch(() => undefined);
@@ -99,6 +99,7 @@ try {
   await page.getByText('欢迎使用素库').first().waitFor({ timeout: 30000 });
   await page.getByTestId('onboarding-open').click();
   await page.getByTestId('onboarding-step-1').waitFor();
+  await page.getByTestId('onboarding-quick-desktop').waitFor({ timeout: 10000 });
   const quickCount = await page.locator('[data-testid^="onboarding-quick-"]').count();
   await page.getByTestId('onboarding-path-input').fill(workDir);
   await page.getByTestId('onboarding-path-add').click();
@@ -202,8 +203,11 @@ try {
   await quickPage.getByTestId('quick-search-input').waitFor({ timeout: 5000 });
   const openMs = Date.now() - tOpen0;
   await quickPage.getByTestId('quick-search-input').fill('沙特');
-  await quickPage.locator('[data-testid="quick-search-item"][data-kind="file"]').first().waitFor({ timeout: 5000 });
-  await quickPage.locator('[data-testid="quick-search-item"][data-kind="kb"]').first().waitFor({ timeout: 5000 });
+  await quickPage.waitForFunction(() => {
+    const files = Array.from(document.querySelectorAll('[data-testid="quick-search-item"][data-kind="file"]'));
+    const kbs = Array.from(document.querySelectorAll('[data-testid="quick-search-item"][data-kind="kb"]'));
+    return files.length > 0 && kbs.length > 0 && files.every((el) => (el.textContent || '').includes('沙特'));
+  }, null, { timeout: 5000 });
   const quickFiles = await quickPage.locator('[data-testid="quick-search-item"][data-kind="file"]').count();
   const quickKb = await quickPage.locator('[data-testid="quick-search-item"][data-kind="kb"]').count();
   const quickVisible = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().includes('quick.html') && w.isVisible()));
@@ -235,7 +239,11 @@ try {
   // Also test jumping to a KB entry from quick search + Esc hide
   await call('quickSearchShow');
   await quickPage.getByTestId('quick-search-input').fill('SABER');
-  await quickPage.locator('[data-testid="quick-search-item"][data-kind="kb"]').first().waitFor({ timeout: 5000 });
+  await quickPage.waitForFunction(() => {
+    const files = Array.from(document.querySelectorAll('[data-testid="quick-search-item"][data-kind="file"]'));
+    const kbs = Array.from(document.querySelectorAll('[data-testid="quick-search-item"][data-kind="kb"]'));
+    return files.length === 1 && kbs.length === 1 && (files[0].textContent || '').includes('销售合同_沙特客户A');
+  }, null, { timeout: 5000 });
   await quickPage.locator('[data-testid="quick-search-item"][data-kind="kb"]').first().click();
   await page.getByTestId('kb-detail').waitFor({ timeout: 5000 });
   check('快捷搜索条：点击知识库结果跳转对应知识条目', (await page.getByTestId('kb-question').innerText()).includes('沙特客户A'));
