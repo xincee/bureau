@@ -1711,3 +1711,230 @@ body.v5-quick-page {
   border-color: var(--hz-red-line);
   --hz-frame: var(--hz-red-line);
 }
+
+/* ============================================================ 7. v0.4.5 行政台账（物料登记领用 + 手机号社媒矩阵） */
+
+.v5-admin {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.v5-admin-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.v5-admin-kpis .v5-stat-card.has-warn {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn-bg) 55%, var(--panel));
+}
+.v5-admin-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.v5-admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.v5-admin-toolbar > input.input-sm {
+  width: 280px;
+  max-width: 100%;
+}
+.v5-phone-list,
+.v5-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v5-phone-card,
+.v5-item-card,
+.v5-admin-logs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.v5-item-card.is-low {
+  border-color: var(--warn);
+}
+.v5-phone-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.v5-phone-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14.5px;
+}
+.v5-phone-meta,
+.v5-item-meta,
+.v5-social-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.v5-device-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 12%, var(--panel));
+  color: var(--primary);
+  font-size: 12px;
+}
+.v5-social-nested {
+  margin-top: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v5-social-nested-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.v5-social-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.v5-social-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--edge-relation);
+}
+.v5-status-pill {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 18px;
+  background: var(--chip-bg);
+  color: var(--text-2);
+}
+.v5-status-pill.st-active,
+.v5-status-pill.log-return,
+.v5-status-pill.log-restock {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+.v5-status-pill.st-warming,
+.v5-status-pill.mode-reusable {
+  background: color-mix(in srgb, var(--edge-relation) 15%, var(--panel));
+  color: var(--edge-relation);
+}
+.v5-status-pill.st-limited,
+.v5-status-pill.st-suspended,
+.v5-status-pill.st-repair,
+.v5-status-pill.st-handover,
+.v5-status-pill.is-warn,
+.v5-status-pill.log-checkout {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.v5-status-pill.st-banned,
+.v5-status-pill.st-canceled,
+.v5-status-pill.st-retired {
+  background: color-mix(in srgb, var(--danger) 14%, var(--panel));
+  color: var(--danger);
+}
+.v5-loan-open {
+  color: var(--warn);
+  font-weight: 600;
+}
+.v5-admin-log-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.v5-admin-log-table th,
+.v5-admin-log-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.v5-handover-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.v5-handover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.v5-handover-item,
+.v5-handover-phone {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+}
+.v5-handover-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.v5-handover-md {
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+:root[data-theme^="hazard"] :is(
+  .v5-phone-card,
+  .v5-item-card,
+  .v5-admin-logs-panel
+) {
+  --cut: 10px;
+  border-color: var(--hz-frame);
+  box-shadow: none;
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+  background-image:
+    linear-gradient(135deg, var(--hz-frame) calc(var(--cut) * .7071 + 1.2px), transparent calc(var(--cut) * .7071 + 1.2px)),
+    linear-gradient(315deg, var(--hz-frame) calc(var(--cut) * .7071 + 1.2px), transparent calc(var(--cut) * .7071 + 1.2px));
+  background-size: calc(var(--cut) + 3px) calc(var(--cut) + 3px);
+  background-position: left top, right bottom;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+}
+:root[data-theme^="hazard"] .v5-social-row {
+  border-left-color: var(--edge-relation);
+}
+:root[data-theme^="hazard"] .v5-status-pill {
+  font-family: var(--hz-mono);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
+}
+

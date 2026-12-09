@@ -3,6 +3,7 @@ import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, shell } from 'electron';
 import { ContentIndex, contentJobKind, eligibleExts, extractDocText, DOC_EXT, OCR_IMAGE_EXT, PDF_EXT } from '../core/content';
 import * as reminders from '../core/reminders';
+import * as admin from '../core/admin';
 import * as rules from '../core/rules';
 import * as publish from '../core/publish';
 import { DEFAULT_GEN, generatePassword, passwordStrength, Vault, type EntryInput, type GenOptions } from '../core/vault';
@@ -229,6 +230,7 @@ export class Api {
       archivedProjects: projects.listProjects(this.store, { archived: true }).length,
       kb: kb.kbCounts(this.store),
       kbTypes: kb.kbTypes(this.store),
+      admin: admin.adminSummary(this.store),
       ai: { enabled: this.aiConfig().enabled, ready: aiReady(this.aiConfig()) },
     };
   }
@@ -1767,6 +1769,56 @@ export class Api {
   aiCancel(runId: string) {
     this.aiRuns.get(runId)?.abort();
     this.aiRuns.delete(runId);
+  }
+
+  // ------------------------------------------------------------------ admin registry (v0.4.5)
+  adminSummary() {
+    return admin.adminSummary(this.store);
+  }
+  adminListItems(filter: Parameters<typeof admin.listAdminItems>[1] = {}) {
+    return admin.listAdminItems(this.store, filter);
+  }
+  adminSaveItem(input: admin.AdminItemInput) {
+    return admin.saveAdminItem(this.store, input);
+  }
+  adminDeleteItem(id: number) {
+    admin.deleteAdminItem(this.store, id);
+  }
+  adminListLogs(opts: Parameters<typeof admin.listAdminLogs>[1] = {}) {
+    return admin.listAdminLogs(this.store, opts);
+  }
+  adminCheckoutItem(input: admin.CheckoutInput) {
+    return admin.checkoutAdminItem(this.store, input);
+  }
+  adminReturnLoan(logId: number, qty?: number, note = '') {
+    return admin.returnAdminLoan(this.store, logId, qty, note);
+  }
+  adminRestockItem(itemId: number, qty: number, person = '', note = '') {
+    return admin.restockAdminItem(this.store, itemId, qty, person, note);
+  }
+  adminListPhones(filter: Parameters<typeof admin.listAdminPhones>[1] = {}) {
+    return admin.listAdminPhones(this.store, filter);
+  }
+  adminSavePhone(input: admin.AdminPhoneInput) {
+    return admin.saveAdminPhone(this.store, input);
+  }
+  adminDeletePhone(id: number) {
+    admin.deleteAdminPhone(this.store, id);
+  }
+  adminSaveSocialAccount(input: admin.AdminSocialAccountInput) {
+    return admin.saveAdminSocialAccount(this.store, input);
+  }
+  adminDeleteSocialAccount(id: number) {
+    admin.deleteAdminSocialAccount(this.store, id);
+  }
+  adminSocialSuggestions(platform?: string) {
+    return admin.listSocialAccountSuggestions(this.store, platform);
+  }
+  adminListPeople() {
+    return admin.listAdminPeople(this.store);
+  }
+  adminPersonHandover(person: string) {
+    return admin.buildPersonHandover(this.store, person);
   }
 }
 

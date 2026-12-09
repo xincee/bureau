@@ -127,11 +127,15 @@ export function PublishModal({ state, initial, onClose, onSaved }: { state: AppS
   const [r, setR] = useState<NewPublishRecord & { fileName?: string }>({ account: '', link: '', note: '', date: '', ...initial });
   const [fq, setFq] = useState('');
   const [hits, setHits] = useState<FileRow[]>([]);
+  const [accOpts, setAccOpts] = useState<{ platform: string; accountName: string; handle: string; phoneNumber: string; brand: string }[]>([]);
   useEffect(() => {
     if (!fq.trim()) return setHits([]);
     const t = setTimeout(() => void api.query({ q: fq, limit: 8 }).then(setHits), 200);
     return () => clearTimeout(t);
   }, [fq]);
+  useEffect(() => {
+    void api.adminSocialSuggestions(r.platform).then(setAccOpts).catch(() => setAccOpts([]));
+  }, [r.platform]);
   const platforms = [...new Set([...state.platforms, r.platform].filter(Boolean))];
   const save = async () => {
     const res = await attempt(() => api.savePublish({ id: r.id, fileId: r.fileId, platform: r.platform, account: r.account, date: r.date, link: r.link, status: r.status, note: r.note }), '已保存');
@@ -161,7 +165,14 @@ export function PublishModal({ state, initial, onClose, onSaved }: { state: AppS
           <input className="input" list="platform-list" value={r.platform} onChange={(e) => setR({ ...r, platform: e.target.value })} data-testid="publish-platform" />
           <datalist id="platform-list">{platforms.map((p) => <option key={p} value={p} />)}</datalist>
         </label>
-        <label className="form-row grow"><span>账号</span><input className="input" value={r.account ?? ''} onChange={(e) => setR({ ...r, account: e.target.value })} placeholder="如 Rayone Wheels" /></label>
+        <label className="form-row grow"><span>账号</span>
+          <input className="input" list="social-account-list" value={r.account ?? ''} onChange={(e) => setR({ ...r, account: e.target.value })} placeholder="如 Rayone Wheels（自动联想行政台账账号）" />
+          <datalist id="social-account-list">
+            {accOpts.map((a, idx) => (
+              <option key={idx} value={a.handle || a.accountName}>{`${a.accountName}${a.brand ? ` · ${a.brand}` : ''}（卡 ${a.phoneNumber}）`}</option>
+            ))}
+          </datalist>
+        </label>
       </div>
       <div className="row gap">
         <label className="form-row grow"><span>状态</span>

@@ -160,6 +160,44 @@ export function collectSources(store: Store): ReminderSource[] {
       reminderId: Number(r.id), title: String(r.title), dueDate: due, remindDays: JSON.parse(String(r.remind || '[]')), note: String(r.note ?? ''),
     });
   }
+  // v0.4.5: unreturned administrative equipment loans with due dates.
+  for (const r of store.all<Row>(
+    "SELECT l.id, l.qty, l.returned_qty, l.person, l.purpose, l.due_date, i.name AS item_name, i.unit, i.file_id, i.file_name FROM admin_logs l JOIN admin_items i ON i.id = l.item_id WHERE l.action = 'checkout' AND i.mode = 'reusable' AND l.returned_qty < l.qty AND l.due_date <> ''",
+  )) {
+    const due = String(r.due_date);
+    const remain = Number(r.qty) - Number(r.returned_qty);
+    out.push({
+      key: `admin-loan:${r.id}:${due}`,
+      fileId: r.file_id === null ? null : Number(r.file_id),
+      fileName: String(r.file_name ?? ''),
+      fieldId: null,
+      fieldName: '行政归还',
+      reminderId: null,
+      title: `物料归还：${String(r.item_name)}（${String(r.person)}，未还 ${remain}${String(r.unit || '件')}）`,
+      dueDate: due,
+      remindDays: [7, 1],
+      note: String(r.purpose ?? ''),
+    });
+  }
+  // v0.4.5: work phone SIM renewal / billing reminders.
+  for (const r of store.all<Row>(
+    "SELECT id, phone_number, label, holder, carrier, renew_date, file_id, file_name FROM admin_phones WHERE status IN ('active', 'idle', 'suspended') AND renew_date <> ''",
+  )) {
+    const due = String(r.renew_date);
+    const tag = String(r.label || '').trim() ? `${String(r.phone_number)}（${String(r.label)}）` : String(r.phone_number);
+    out.push({
+      key: `admin-phone:${r.id}:${due}`,
+      fileId: r.file_id === null ? null : Number(r.file_id),
+      fileName: String(r.file_name ?? ''),
+      fieldId: null,
+      fieldName: '手机号续费',
+      reminderId: null,
+      title: `手机号续费：${tag}${String(r.holder || '').trim() ? ` · 保管人 ${String(r.holder)}` : ''}`,
+      dueDate: due,
+      remindDays: [14, 3, 1],
+      note: String(r.carrier ?? ''),
+    });
+  }
   return out;
 }
 

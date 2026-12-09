@@ -34,13 +34,14 @@
    - **发现隐藏关联 & 批量摘取整合**：AI 扫描画布用虚线推荐潜在关联与聚簇；批量摘取看板要点时自动与已有知识库比对为 **新建 / 合并补充 / 口径冲突对照**，避免知识碎片化。
    - **画布降噪视图**：衍生卡支持收起/展开折叠态、按连线类型过滤与「链路聚焦」高亮上下游推导链；支持手工锁定防 AI 覆盖，及上游资料变更后的「源资料已变 · 可重算」提醒。
 
-5. **日常工作台与三套主题**
-   - **快速入口**：全局快捷键搜索浮窗（`Alt+Space`）、系统托盘、Windows 右键「放进素库」、每日工作日志与「10 分钟首次理顺」向导。
-   - **三套可切换视觉主题**：内置 `标准`、`EVA·深色`、`EVA·白色`。
+5. **行政台账与日常工作台**
+   - **物料登记与领用归还**：登记工作手机、拍摄器材、样品与办公耗材；支持借出、分批/全量归还、补货、低库存预警及归还期限自动进入「到期提醒」。
+   - **工作手机号 → 社媒账号矩阵**：在每个工作手机号名下集中管理绑定的 TikTok / Instagram / YouTube / 小红书 / 微信等社媒账号、所属品牌、恢复邮箱与保险箱索引提示，关联插卡的实体手机，并与「社媒素材」排期自动联想；支持按人一键导出资产与社媒交接清单。
+   - **快速入口与三套主题**：全局快捷键搜索浮窗（`Alt+Space`）、系统托盘、Windows 右键「放进素库」、每日工作日志与「10 分钟首次理顺」向导；内置 `标准`、`EVA·深色`、`EVA·白色`。
 
 ### 快速开始（Windows）
 
-- **直接运行便携版**：前往 [**Releases**](../../releases) 下载最新 `suku-v0.4.4-win-x64.zip`，解压后双击 `素库.exe` 即可使用（无需安装）。
+- **直接运行便携版**：前往 [**Releases**](../../releases) 下载最新 `suku-v0.4.5-win-x64.zip`（或 `素库-v0.4.5-win-x64.zip`），解压后双击 `素库.exe` 即可使用（无需安装）。
 - **开启全离线视觉 AI（可选）**：安装 [Ollama](https://ollama.com/) 并执行 `ollama pull qwen2.5vl:7b`，然后在素库右上角 **设置 → AI 模型 → Ollama 视觉版 (qwen2.5vl:7b) → 检测本机模型 → 保存并开启**。
 
 ---
@@ -60,11 +61,12 @@
   - **Amber-Gold Multi-Node Synthesis Edge**: Connects 3+ cards via converging hub curves into a single **Synthesis Insight Card** highlighting underlying patterns, blindspots/tensions, and new ideas—supporting incremental append + re-synthesis, **recursive linking** (derived cards feeding higher-level synthesis), and **one-click Promote to KB** with the full recursive evidence chain.
   - **AI Hidden-Link Discovery & Batch KB Harvest**: Suggests dashed candidate connections to accept/dismiss, and extracts insights from whole boards, frames, or selections—automatically classifying them as **Create**, **Merge**, or **Conflict** against your existing KB.
   - **Noise & Freshness Controls**: Collapsible pill mode, edge-type filters, focus-chain dimming, manual lock protection, and upstream `sourceHash` stale detection.
+- **Administrative Registry (Supplies & Phone-Bound Social Matrix)**: Track reusable equipment loans (partial/full return & overdue alerts in Reminders) and consumables restock; manage work phone numbers linked to physical devices with nested multi-platform social media accounts underneath each SIM, autocompleting in Social Scheduling and generating 1-click Markdown handover checklists per staff member.
 - **Daily Workbench & 3 Switchable Themes**: Global quick-search overlay (`Alt+Space`), system tray, Windows Explorer `"Send to Suku"` context menu, automatic Daily Work Log, 10-minute Onboarding Wizard, and three themes (`Standard`, `EVA Dark`, `EVA Light`).
 
 ### Quick Start
 
-1. **Portable Windows Build**: Download `suku-v0.4.4-win-x64.zip` from [**Releases**](../../releases), extract it, and launch `素库.exe`.
+1. **Portable Windows Build**: Download `suku-v0.4.5-win-x64.zip` from [**Releases**](../../releases), extract it, and launch `素库.exe`.
 2. **Offline Local AI (Optional)**: Install [Ollama](https://ollama.com/), pull a multimodal model (`ollama pull qwen2.5vl:7b`), and configure it under **Settings → AI Model**.
 3. **Build from Source (Node.js 20+)**:
 

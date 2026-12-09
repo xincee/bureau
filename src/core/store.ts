@@ -271,6 +271,40 @@ CREATE TABLE IF NOT EXISTS project_edges (id TEXT NOT NULL, project_id INTEGER N
 CREATE TABLE IF NOT EXISTS project_notes (project_id INTEGER PRIMARY KEY, body TEXT DEFAULT '', updated_at INTEGER);
 `;
 
+/** Tables for v0.4.5 administrative registry (supply check-out + work phone numbers & bound social accounts). */
+const SCHEMA_ADMIN = `
+CREATE TABLE IF NOT EXISTS admin_items (
+  id INTEGER PRIMARY KEY, code TEXT DEFAULT '', name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '办公耗材',
+  mode TEXT NOT NULL DEFAULT 'reusable', spec TEXT DEFAULT '', unit TEXT DEFAULT '件',
+  total_qty INTEGER NOT NULL DEFAULT 1, available_qty INTEGER NOT NULL DEFAULT 1, min_stock INTEGER DEFAULT 0,
+  location TEXT DEFAULT '', custodian TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'normal',
+  file_id INTEGER, file_name TEXT DEFAULT '', note TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_admin_items_file ON admin_items(file_id);
+CREATE TABLE IF NOT EXISTS admin_logs (
+  id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, action TEXT NOT NULL, qty INTEGER NOT NULL,
+  person TEXT NOT NULL DEFAULT '', department TEXT DEFAULT '', purpose TEXT DEFAULT '', due_date TEXT DEFAULT '',
+  returned_qty INTEGER NOT NULL DEFAULT 0, returned_at INTEGER, note TEXT DEFAULT '', created_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_admin_logs_item ON admin_logs(item_id);
+CREATE TABLE IF NOT EXISTS admin_phones (
+  id INTEGER PRIMARY KEY, phone_number TEXT NOT NULL, label TEXT DEFAULT '', carrier TEXT DEFAULT '',
+  region TEXT DEFAULT '中国大陆', plan_info TEXT DEFAULT '', real_name TEXT DEFAULT '', holder TEXT DEFAULT '',
+  device_item_id INTEGER, device_label TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'active',
+  renew_date TEXT DEFAULT '', file_id INTEGER, file_name TEXT DEFAULT '', note TEXT DEFAULT '',
+  created_at INTEGER, updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_admin_phones_device ON admin_phones(device_item_id);
+CREATE INDEX IF NOT EXISTS ix_admin_phones_file ON admin_phones(file_id);
+CREATE TABLE IF NOT EXISTS admin_social_accounts (
+  id INTEGER PRIMARY KEY, phone_id INTEGER NOT NULL, platform TEXT NOT NULL, account_name TEXT NOT NULL,
+  handle TEXT DEFAULT '', profile_url TEXT DEFAULT '', brand TEXT DEFAULT '', bound_email TEXT DEFAULT '',
+  operator TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'active', followers TEXT DEFAULT '',
+  vault_hint TEXT DEFAULT '', note TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_admin_social_phone ON admin_social_accounts(phone_id);
+`;
+
 let sqlPromise: Promise<SqlJsStatic> | null = null;
 export function loadSql(wasmPath: string): Promise<SqlJsStatic> {
   if (!sqlPromise) {
@@ -352,6 +386,7 @@ export class Store {
     this.migrateV2();
     this.migrateV4();
     this.migrateProjects();
+    this.migrateAdmin();
     this.setKv('schema', String(SCHEMA_VERSION));
   }
 
@@ -390,6 +425,11 @@ export class Store {
     this.addColumn('project_items', 'meta_json', "TEXT DEFAULT ''");
     this.addColumn('project_edges', 'kind', "TEXT DEFAULT 'normal'");
     this.addColumn('project_edges', 'meta_json', "TEXT DEFAULT ''");
+  }
+
+  /** v0.4.5 administrative registry tables. Runs unconditionally so existing v4 DBs also upgrade cleanly. */
+  private migrateAdmin() {
+    this.db.exec(SCHEMA_ADMIN);
   }
 
   // ---------------------------------------------------------------- low level
@@ -553,6 +593,9 @@ export class Store {
       this.db.run('DELETE FROM rule_runs WHERE file_id = ?', [id]);
       // v0.4: knowledge entries keep the source (shown as missing) with the file's last known name and path.
       this.db.run('UPDATE kb_sources SET file_name = COALESCE((SELECT name FROM files WHERE id = ?), file_name), file_path = COALESCE((SELECT path FROM files WHERE id = ?), file_path), file_id = NULL WHERE file_id = ?', [id, id, id]);
+      // v0.4.5: administrative records keep their last known linked file name when the file leaves the index.
+      this.db.run('UPDATE admin_items SET file_name = COALESCE((SELECT name FROM files WHERE id = ?), file_name), file_id = NULL WHERE file_id = ?', [id, id]);
+      this.db.run('UPDATE admin_phones SET file_name = COALESCE((SELECT name FROM files WHERE id = ?), file_name), file_id = NULL WHERE file_id = ?', [id, id]);
       const g = this.get<{ group_id: number }>('SELECT group_id FROM version_members WHERE file_id = ?', [id]);
       this.db.run('DELETE FROM version_members WHERE file_id = ?', [id]);
       if (g) this.fixGroup(Number(g.group_id));

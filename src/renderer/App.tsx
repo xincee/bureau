@@ -7,6 +7,7 @@ import { QuickLook } from './QuickLook';
 import { RemindersView } from './Reminders';
 import { RulesView } from './Rules';
 import { SocialView } from './Social';
+import { AdminView } from './Admin';
 import { TriageOverlay } from './Triage';
 import { VaultView } from './Vault';
 import { Grid, ListView } from './Grid';
@@ -25,7 +26,7 @@ import { attempt, catColor, ConfirmHost, ContextMenuHost, Icon, Modal, openConte
 type Nav =
   | { kind: 'all' } | { kind: 'inbox' } | { kind: 'category'; value: string } | { kind: 'uncategorized' } | { kind: 'favorites' } | { kind: 'recent' }
   | { kind: 'smart'; id: number } | { kind: 'root'; id: number } | { kind: 'versions' } | { kind: 'dupes' } | { kind: 'batches' }
-  | { kind: 'home' } | { kind: 'unfinished'; value: UnfinishedKind } | { kind: 'reminders' } | { kind: 'rules' } | { kind: 'social' } | { kind: 'vault' }
+  | { kind: 'home' } | { kind: 'unfinished'; value: UnfinishedKind } | { kind: 'reminders' } | { kind: 'rules' } | { kind: 'social' } | { kind: 'admin' } | { kind: 'vault' }
   | { kind: 'projects' } | { kind: 'project'; id: number; item?: string } | { kind: 'knowledge' } | { kind: 'worklog' };
 
 interface Filters {
@@ -60,6 +61,7 @@ function navTitle(nav: Nav, state: AppState | null): string {
     case 'reminders': return '到期提醒';
     case 'rules': return '自动规则';
     case 'social': return '社媒素材';
+    case 'admin': return '行政台账';
     case 'vault': return '密码保险箱';
     case 'projects': return '看板';
     case 'project': return state?.projects.find((p) => p.id === nav.id)?.name ?? '项目';
@@ -117,7 +119,7 @@ export function App() {
         const sf = state.smartFolders.find((s) => s.id === nav.id);
         return { ...(sf?.filter ?? {}), ...base, category: sf?.filter.category, view: sf?.filter.view, rootId: sf?.filter.rootId };
       }
-      case 'versions': case 'dupes': case 'batches': case 'home': case 'reminders': case 'rules': case 'social': case 'vault': case 'projects': case 'project': case 'knowledge': case 'worklog': return null;
+      case 'versions': case 'dupes': case 'batches': case 'home': case 'reminders': case 'rules': case 'social': case 'admin': case 'vault': case 'projects': case 'project': case 'knowledge': case 'worklog': return null;
       default: return base;
     }
   }, [nav, filters, state?.smartFolders]);
@@ -581,6 +583,7 @@ export function App() {
             <SideItem icon="bell" label="到期提醒" count={state.reminderBadge} badge={state.reminderBadge > 0} on={nav.kind === 'reminders'} onClick={() => go({ kind: 'reminders' })} testid="nav-reminders" />
             <SideItem icon="wand" label="自动规则" count={state.queueCount} badge={state.queueCount > 0} on={nav.kind === 'rules'} onClick={() => go({ kind: 'rules' })} testid="nav-rules" />
             <SideItem icon="share" label="社媒素材" on={nav.kind === 'social'} onClick={() => go({ kind: 'social' })} testid="nav-social" />
+            <SideItem icon="box" label="行政台账" count={(state.admin.openLoanCount + state.admin.lowStockCount) || undefined} badge={state.admin.lowStockCount > 0} on={nav.kind === 'admin'} onClick={() => go({ kind: 'admin' })} testid="nav-admin" title="物料登记领用、工作手机号及名下社媒账号矩阵" />
             <SideItem icon="lock" label="密码保险箱" on={nav.kind === 'vault'} onClick={() => go({ kind: 'vault' })} testid="nav-vault" />
           </div>
           <div className="side-title side-title-row">项目 <button className="link" onClick={() => newProject()} data-testid="new-project" title="新建项目">+ 新建</button></div>
@@ -768,6 +771,8 @@ export function App() {
             <RulesView state={state} dataVersion={dataVersion} onChanged={refreshAll} onSelect={(id) => setFocusId(id)} onOrganizeQueue={() => setModal({ type: 'organize', fromQueue: true })} />
           ) : nav.kind === 'social' ? (
             <SocialView state={state} dataVersion={dataVersion} onSelect={(id) => setFocusId(id)} onChanged={refreshAll} />
+          ) : nav.kind === 'admin' ? (
+            <AdminView state={state} dataVersion={dataVersion} onSelectFile={(id) => setFocusId(id)} onOpenSocial={() => go({ kind: 'social' })} onOpenVault={() => go({ kind: 'vault' })} onChanged={refreshAll} />
           ) : nav.kind === 'projects' ? (
             <div className="page" data-testid="projects-empty">
               <div className="title-row">
