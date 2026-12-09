@@ -1,7 +1,7 @@
-# 素库 (Suku)
+# 文枢 · Bureau（原名 素库 / formerly Suku）
 
-**本地优先的个人文件管家、可溯源个人知识库与 AI 双色语义看板**  
-**Local-first Desktop File Manager, Grounded Personal Knowledge Base & AI Semantic Canvas**
+**本地优先的个人文件管家、可溯源个人知识库、AI 双色语义看板与公章行政工作台**  
+**Local-first Desktop File Workbench, Grounded KB, AI Semantic Canvas & E-Seal Admin Registry**
 
 [中文说明](#中文简介) · [English](#english) · [Releases](../../releases)
 
@@ -10,13 +10,13 @@
 <a id="中文简介"></a>
 ## 中文简介
 
-**素库 (Suku)** 是一款基于 Electron + React + TypeScript + SQLite 构建的本地优先 Windows 桌面应用。它把“混乱文件夹的智能梳理”、“带原文出处的个人知识库”与“激发洞察的双色语义看板”融为一体——所有索引与知识资产默认保存在本机，支持直接接入本机 **Ollama** 多模态视觉模型（如 `qwen2.5vl:7b`）全离线运行。
+**文枢 · Bureau**（原名 素库）是一款基于 Electron + React + TypeScript + SQLite 构建的本地优先 Windows 桌面应用。它把“混乱文件夹的智能梳理”、“带原文出处的个人知识库”、“激发洞察的双色语义看板”与“轻量化行政资产及公章用印台账”融为一体——所有索引、印章底图与知识资产默认保存在本机，支持直接接入本机 **Ollama** 多模态视觉模型（如 `qwen2.5vl:7b`）全离线运行。
 
 ### 核心特性
 
 1. **安全文件索引与自动整理**
    - **只读 / 托管双模式**：只读目录仅建索引与缩略图、绝不改动原文件；托管目录才允许规范化移动与重命名。
-   - **预览确认 & 一键整批撤销**：所有移动与改名均先预览「原路径 → 新路径」清单，执行后支持整批一键精准还原；**素库从不删除文件**。
+   - **预览确认 & 一键整批撤销**：所有移动与改名均先预览「原路径 → 新路径」清单，执行后支持整批一键精准还原；**文枢从不删除文件**。
    - **版本组 & 重复查重**：自动归拢相似名称与多版文稿，识别完全重复副本。
 
 2. **本机多模态 AI 文件分析**
@@ -29,45 +29,46 @@
    - **AI 起草与循证问答**：从选中文件、目录或分类批量提炼知识草稿，问答严格依据已有条目并标注出处。
 
 4. **自由画布看板 & 双色语义连线引擎**
-   - **青蓝「两两关联线」**：连接任意两张卡片并选择分析视角（`通用洞察`、`找商业机会`、`复盘找原因`、`对比优劣`、`提炼成SOP`、`给以后自己生意复用` 或自定义问题），自动在连线旁生成**关联分析卡**（`因果` / `对比差异` / `互补组合` / `矛盾冲突` / `前置条件` / `可迁移复用`、依据与建议动作）。
-   - **金橙「多点汇流线」**：选取 3 张及以上卡片，用金色汇流曲线聚合为一张**综合洞察卡**，提炼底层规律、盲区风险与衍生机会；支持追加新卡片「重新综合」、把**衍生卡继续作为源节点递归综合**，以及**一键升格进知识库**带齐完整上游证据链。
-   - **发现隐藏关联 & 批量摘取整合**：AI 扫描画布用虚线推荐潜在关联与聚簇；批量摘取看板要点时自动与已有知识库比对为 **新建 / 合并补充 / 口径冲突对照**，避免知识碎片化。
-   - **画布降噪视图**：衍生卡支持收起/展开折叠态、按连线类型过滤与「链路聚焦」高亮上下游推导链；支持手工锁定防 AI 覆盖，及上游资料变更后的「源资料已变 · 可重算」提醒。
+   - **青蓝「两两关联线」**：连接任意两张卡片并选择分析视角（`通用洞察`、`找商业机会`、`复盘找原因`、`对比优劣`、`提炼成SOP`、`给以后自己生意复用` 或自定义问题），自动在连线旁生成**关联分析卡**。
+   - **金橙「多点汇流线」**：选取 3 张及以上卡片，用金色汇流曲线聚合为一张**综合洞察卡**，支持**衍生卡继续作为源节点递归综合**，以及**一键升格进知识库**带齐完整上游证据链。
+   - **发现隐藏关联 & 批量摘取整合**：AI 扫描画布用虚线推荐潜在关联与聚簇；批量摘取看板要点时自动与已有知识库比对为 **新建 / 合并补充 / 口径冲突对照**。
 
-5. **行政台账与日常工作台**
-   - **物料登记与领用归还**：登记工作手机、拍摄器材、样品与办公耗材；支持借出、分批/全量归还、补货、低库存预警及归还期限自动进入「到期提醒」。
-   - **工作手机号 → 社媒账号矩阵**：在每个工作手机号名下集中管理绑定的 TikTok / Instagram / YouTube / 小红书 / 微信等社媒账号、所属品牌、恢复邮箱与保险箱索引提示，关联插卡的实体手机，并与「社媒素材」排期自动联想；支持按人一键导出资产与社媒交接清单。
-   - **快速入口与三套主题**：全局快捷键搜索浮窗（`Alt+Space`）、系统托盘、Windows 右键「放进素库」、每日工作日志与「10 分钟首次理顺」向导；内置 `标准`、`EVA·深色`、`EVA·白色`。
+5. **公章软件盖章与行政台账（v0.4.6 新增）**
+   - **软件内视觉盖章工作台**：支持为 `PDF` 合同/报价单/PI 及图片在线拖拽放章、设置毫米尺寸/角度/浓淡，多页 PDF 一键加盖右侧**【骑缝章】**；内置**白底红章自动抠图**与可选**用印口令保护**。导出不破坏原文字排版、不覆盖原文件的 `-已盖章` 副本并自动归入同文件版本组。（注：视觉电子章不含第三方 CA 司法数字签名。）
+   - **公章与用印双模式台账**：同时记录「软件盖章」「在柜用印」「外带借出/归还」，每笔流水直接绑定留档扫描件/审批图，一键导出《用印台账》Markdown。
+   - **物料盘点、展会打包借还与达人寄样**：支持供应商与参考单价记录、展会多件「批量打包借出 / 整批核对归还」、报损/现场赠出 `adjust` 平账、外部收件方与快递单号隔离登记。
+   - **工作手机号 → 社媒账号矩阵 & 交接清单**：每张手机卡下挂载跨平台社媒账号、所属品牌、保险箱索引与「社媒素材」排期联动；一键生成按人汇总的 Markdown 离职/调岗交接清单。
+
+6. **日常入口与三套主题**
+   - 全局快捷键搜索浮窗（`Alt+Space`）、系统托盘、Windows 右键菜单、每日工作日志与「10 分钟首次理顺」向导；内置 `标准`、`EVA·深色`、`EVA·白色`。
 
 ### 快速开始（Windows）
 
-- **直接运行便携版**：前往 [**Releases**](../../releases) 下载最新 `suku-v0.4.5-win-x64.zip`（或 `素库-v0.4.5-win-x64.zip`），解压后双击 `素库.exe` 即可使用（无需安装）。
-- **开启全离线视觉 AI（可选）**：安装 [Ollama](https://ollama.com/) 并执行 `ollama pull qwen2.5vl:7b`，然后在素库右上角 **设置 → AI 模型 → Ollama 视觉版 (qwen2.5vl:7b) → 检测本机模型 → 保存并开启**。
+- **直接运行便携版**：前往 [**Releases**](../../releases) 下载最新 `文枢-v0.4.6-win-x64.zip`，解压后双击 `文枢.exe` 即可使用（从旧版「素库」升级会自动兼容沿用原有数据与配置）。
+- **开启全离线视觉 AI（可选）**：安装 [Ollama](https://ollama.com/) 并执行 `ollama pull qwen2.5vl:7b`，然后在文枢右上角 **设置 → AI 模型 → Ollama 视觉版 (qwen2.5vl:7b) → 检测本机模型 → 保存并开启**。
 
 ---
 
 <a id="english"></a>
 ## English
 
-**Suku (素库)** is a local-first Windows desktop workspace (Electron + React + TypeScript + SQLite) that combines **safe messy-folder organization**, a **source-grounded personal knowledge base**, and an **AI-powered dual-color semantic canvas**. Your index, thumbnails, vault, and knowledge base stay on your own machine, and Suku integrates natively with local **Ollama** vision-language models (such as `qwen2.5vl:7b`) for 100% offline inference.
+**WenShu · Bureau** (formerly **Suku / 素库**) is a local-first Windows desktop workspace (Electron + React + TypeScript + SQLite) uniting **safe folder indexing & organization**, a **source-grounded personal KB**, an **AI dual-color semantic canvas**, and an **offline e-seal stamping & administrative registry**. Everything stays locally on your machine with native offline support for **Ollama** vision-language models (such as `qwen2.5vl:7b`).
 
 ### Key Capabilities
 
-- **Safe Indexing & Reversible Organization**: Dual `readonly` / `managed` folder modes, full `before → after` move/rename preview, full batch **one-click Undo**, and a strict guarantee that **Suku never deletes your files**. Automatically detects version groups and exact duplicates.
-- **Local Multimodal File Analysis**: Sends thumbnails/images and safe text excerpts to local Ollama or any OpenAI-compatible endpoint to explain unknown files, suggest categories/tags/filenames, and queue confirmed renames straight into Auto-Organize.
-- **Grounded Personal Knowledge Base**: Links every KB entry back to exact source files, quotes, and line numbers, flags potentially stale entries when source files change, and supports AI drafting and citation-grounded Q&A.
-- **Freeform Canvas & Dual-Color Semantic Links**:
-  - **Cyan Pairwise Relation Edge**: Connects two cards under a chosen analytical perspective (`Business Opportunity`, `Root Cause`, `Pros/Cons`, `SOP`, `Reusable Playbook`, or custom prompt) to spawn a bound **Relation Card** with relation type, evidence points, and action hints.
-  - **Amber-Gold Multi-Node Synthesis Edge**: Connects 3+ cards via converging hub curves into a single **Synthesis Insight Card** highlighting underlying patterns, blindspots/tensions, and new ideas—supporting incremental append + re-synthesis, **recursive linking** (derived cards feeding higher-level synthesis), and **one-click Promote to KB** with the full recursive evidence chain.
-  - **AI Hidden-Link Discovery & Batch KB Harvest**: Suggests dashed candidate connections to accept/dismiss, and extracts insights from whole boards, frames, or selections—automatically classifying them as **Create**, **Merge**, or **Conflict** against your existing KB.
-  - **Noise & Freshness Controls**: Collapsible pill mode, edge-type filters, focus-chain dimming, manual lock protection, and upstream `sourceHash` stale detection.
-- **Administrative Registry (Supplies & Phone-Bound Social Matrix)**: Track reusable equipment loans (partial/full return & overdue alerts in Reminders) and consumables restock; manage work phone numbers linked to physical devices with nested multi-platform social media accounts underneath each SIM, autocompleting in Social Scheduling and generating 1-click Markdown handover checklists per staff member.
-- **Daily Workbench & 3 Switchable Themes**: Global quick-search overlay (`Alt+Space`), system tray, Windows Explorer `"Send to Suku"` context menu, automatic Daily Work Log, 10-minute Onboarding Wizard, and three themes (`Standard`, `EVA Dark`, `EVA Light`).
+- **Safe Indexing & Reversible Organization**: Dual `readonly` / `managed` modes, full `before → after` move/rename preview, batch **Undo**, and a strict guarantee that **Bureau never deletes your files**.
+- **Local Multimodal File Analysis**: Offline image/document classification, tag extraction, and smart filing queue via Ollama or any OpenAI-compatible endpoint.
+- **Grounded Personal Knowledge Base**: Citation-linked Q&A, snippet-level file provenance, and automatic staleness alerts when source documents change.
+- **Freeform Canvas & Dual-Color Semantic Links**: Cyan pairwise relation analysis cards, amber-gold multi-node synthesis hubs with recursive linking, AI link discovery, and batch harvest into KB (**Create / Merge / Conflict**).
+- **Offline Visual E-Seal Stamping & Admin Registry (`v0.4.6`)**:
+  - Interactive PDF & image visual stamp placement with millimeter sizing, rotation/opacity controls, multi-page right-edge **cross-page seam stamping (骑缝章)**, built-in white-paper red-seal PNG cutout, and optional PIN protection—preserving original files, creating suffixed version-grouped copies, and logging every impression with linked evidence files. *(Visual e-seal only; does not replace CA-certified legal digital signatures.)*
+  - Full supplies stocktake (`adjust` / loss write-off), batch event kit checkout/return, supplier/MOQ metadata, external influencer sample tracking (`counterparty` & `trackingNo`), phone SIM → multi-account social matrix, and per-person handover checklists.
+- **Daily Workbench & 3 Switchable Themes**: Global quick-search (`Alt+Space`), system tray, Explorer context menu, Daily Work Log, 10-minute Onboarding Wizard, and three themes (`Standard`, `EVA Dark`, `EVA Light`).
 
 ### Quick Start
 
-1. **Portable Windows Build**: Download `suku-v0.4.5-win-x64.zip` from [**Releases**](../../releases), extract it, and launch `素库.exe`.
-2. **Offline Local AI (Optional)**: Install [Ollama](https://ollama.com/), pull a multimodal model (`ollama pull qwen2.5vl:7b`), and configure it under **Settings → AI Model**.
+1. **Portable Windows Build**: Download `文枢-v0.4.6-win-x64.zip` from [**Releases**](../../releases), extract it, and run `文枢.exe`.
+2. **Offline Local AI (Optional)**: Install [Ollama](https://ollama.com/), run `ollama pull qwen2.5vl:7b`, and configure it under **Settings → AI Model**.
 3. **Build from Source (Node.js 20+)**:
 
 ```bash
@@ -83,11 +84,10 @@ npm start
 
 ```text
 ├── src/
-│   ├── core/        # Core engine: SQLite store, auto-organize, KB, semantic canvas & AI
-│   ├── main/        # Electron main process, IPC, global quick-search, tray & shell menu
-│   └── renderer/    # React UI, canvas editor, dual-color AI modals & 3 themes
-├── test/            # Vitest unit tests & theme/schema regression suites
+│   ├── core/        # SQLite store, auto-organize, KB, semantic canvas, admin & PDF e-seal engine
+│   ├── main/        # Electron main process, IPC, quick-search, tray & shell menu
+│   └── renderer/    # React UI, stamp studio modal, canvas editor & 3 themes
+├── test/            # Vitest unit tests & theme/schema/stamp/admin regression suites
 ├── e2e/             # Playwright Electron end-to-end UI tests & mock AI server
-├── scripts/         # Build, icon generation & portable zip packagers
-└── build/           # Release assets & portable README
+└── scripts/         # esbuild bundler & portable ZIP packager
 ```

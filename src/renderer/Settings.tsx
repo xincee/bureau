@@ -46,7 +46,7 @@ function FoldersTab({ state, onChanged }: { state: AppState; onChanged: () => vo
     return window.suku.on((e) => e.type === 'content-progress' && setCs(e as ContentStatus));
   }, []);
   const setContent = async (id: number, path: string, mode: ContentMode) => {
-    if (mode === 'ocr' && !(await confirmDialog('开启 OCR', <>素库会在后台、以低优先级识别 <b>{path}</b> 里的图片和扫描版 PDF 中的文字（中文 + 英文），识别结果只存在本机。<br />图片多的文件夹第一次会比较慢，可以随时在状态栏暂停。</>, '开启'))) return;
+    if (mode === 'ocr' && !(await confirmDialog('开启 OCR', <>文枢会在后台、以低优先级识别 <b>{path}</b> 里的图片和扫描版 PDF 中的文字（中文 + 英文），识别结果只存在本机。<br />图片多的文件夹第一次会比较慢，可以随时在状态栏暂停。</>, '开启'))) return;
     if (mode === 'off' && !(await confirmDialog('关闭文字搜索', '关闭后会清掉这个文件夹已提取的文字（原文件不受影响），以后再开要重新提取。', '关闭', true))) return;
     await attempt(() => api.setRootContentMode(id, mode));
     onChanged();
@@ -58,7 +58,7 @@ function FoldersTab({ state, onChanged }: { state: AppState; onChanged: () => vo
         <h3>关联的文件夹</h3>
         <button className="btn btn-primary" onClick={() => setAdding(true)}><Icon name="folderPlus" size={14} /> 添加文件夹</button>
       </div>
-      <p className="muted">素库不搬动、不复制原文件。「只读」只建索引；「托管」才允许自动整理。移动硬盘拔掉后索引和缩略图仍保留，会显示「离线」。</p>
+      <p className="muted">文枢不搬动、不复制原文件。「只读」只建索引；「托管」才允许自动整理。移动硬盘拔掉后索引和缩略图仍保留，会显示「离线」。</p>
       <table className="plan-table">
         <thead><tr><th>文件夹</th><th>方式</th><th>文字搜索</th><th>状态</th><th>文件数</th><th>上次扫描</th><th /></tr></thead>
         <tbody>
@@ -89,7 +89,7 @@ function FoldersTab({ state, onChanged }: { state: AppState; onChanged: () => vo
                 <button className="btn btn-xs" onClick={() => attempt(() => api.rescan(r.id), '扫描完成').then(onChanged)}>重新扫描</button>{' '}
                 <button className="btn btn-xs" title="文件夹换了位置或盘符（例如换电脑后恢复备份）" onClick={() => attempt(() => api.relocateRoot(r.id)).then(onChanged)}>重新定位</button>{' '}
                 <button className="btn btn-xs" onClick={async () => {
-                  if (!(await confirmDialog('移出素库', <>只是把 <b>{r.path}</b> 从素库的索引里移除（标签、字段等信息会一起清掉），<b>硬盘上的文件不会有任何改动</b>。</>, '移出', true))) return;
+                  if (!(await confirmDialog('移出文枢', <>只是把 <b>{r.path}</b> 从文枢的索引里移除（标签、字段等信息会一起清掉），<b>硬盘上的文件不会有任何改动</b>。</>, '移出', true))) return;
                   await attempt(() => api.removeRoot(r.id));
                   onChanged();
                 }}>移出</button>
@@ -313,10 +313,11 @@ function BackupTab({ state, onChanged }: { state: AppState; onChanged: () => voi
 function AboutTab({ state }: { state: AppState }) {
   return (
     <div>
-      <h3>素库 v{state.version}</h3>
+      <h3>文枢 · Bureau v{state.version} <span className="muted small">（原名 素库）</span></h3>
       <p>v0.1：关联文件夹与索引、收件箱与自动分类、标签、自定义字段、搜索筛选与智能文件夹、缩略图墙与视频悬停预览、版本组、托管文件夹自动整理（预览 / 执行 / 整批撤销）、查重、备份恢复。</p>
       <p>v0.2：首页看板、到期提醒（Windows 通知）、自动规则、快速整理模式、文档文字搜索与 OCR、标签层级与别名、「未整理完」清单、密码保险箱（KeePass 格式）、社媒素材看板与发布日历、空格键快速预览、被占用文件提示占用程序。</p>
-      <p>v0.4：知识库（一问一答 + 出处文件、类型和归属、出处变化时提示「可能过期」）、不用 AI 也能用的问答、可选的 AI 模型（默认关闭：AI 起草、AI 回答，都必须带出处）、导出岗位手册（Word / Markdown）。</p>
+      <p>v0.4：知识库（一问一答 + 出处文件、类型和归属、出处变化时提示「可能过期」）、不用 AI 也能用的问答、可选的 AI 模型（默认关闭：AI 起草、AI 回答，都必须带出处）、导出岗位手册（Word / Markdown）、画布看板与双色语义连线。</p>
+      <p>v0.4.6：更名「文枢 · Bureau」；行政台账支持公章软件内视觉盖章（PDF / 图片、多页自动骑缝章、白底红章一键抠图、自动归档版本组并记入用印流水）、盘点/报损核销与展会批量借还。</p>
       <h3>后续版本计划</h3>
       <ul className="v02">
         <li><Icon name="dup" size={14} /> 相似视频查重（画面相似，不只是同一个文件）</li>
@@ -325,7 +326,7 @@ function AboutTab({ state }: { state: AppState }) {
         <li><Icon name="share" size={14} /> 分享链接、多人权限</li>
       </ul>
       <h3>开源组件</h3>
-      <p className="muted small">素库使用了 React、sql.js、chokidar、kdbxweb、hash-wasm、tesseract.js、pdf.js、fflate、docx 等开源组件（MIT / Apache-2.0 / BSD 许可），许可全文见程序目录下的 THIRD-PARTY-LICENSES.txt。</p>
+      <p className="muted small">文枢使用了 React、sql.js、pdf-lib、chokidar、kdbxweb、hash-wasm、tesseract.js、pdf.js、fflate、docx 等开源组件（MIT / Apache-2.0 / BSD 许可），许可全文见程序目录下的 THIRD-PARTY-LICENSES.txt。</p>
     </div>
   );
 }
@@ -591,7 +592,7 @@ function GeneralTab({ state, onChanged }: { state: AppState; onChanged: () => vo
 
       <h3 style={{ marginTop: 18 }}>到期提醒</h3>
       <label className="form-row checkbox"><input type="checkbox" checked={c.notifyReminders !== false} onChange={(e) => void set({ notifyReminders: e.target.checked })} /> 弹出 Windows 通知（打开素库时、每天一次、以及进入 30 / 7 / 1 天提醒期时）</label>
-      <p className="muted small">Windows 需要开始菜单里有素库的快捷方式才会显示通知，素库第一次提醒时会自动建一个（只是快捷方式）。如果没看到通知，检查 Windows 设置 → 系统 → 通知 里素库是否打开。</p>
+      <p className="muted small">Windows 需要开始菜单里有文枢的快捷方式才会显示通知，第一次提醒时会自动建一个（只是快捷方式）。如果没看到通知，检查 Windows 设置 → 系统 → 通知 里是否打开。</p>
       <div className="row gap"><button className="btn btn-sm" onClick={() => attempt(async () => { const n = await api.dailyCheck(true); toast(n ? `有 ${n} 项提醒` : '现在没有需要提醒的事项', 'info'); })}>现在检查一次</button></div>
       <h3 style={{ marginTop: 18 }}>密码保险箱</h3>
       <div className="row gap center">
@@ -605,7 +606,7 @@ function GeneralTab({ state, onChanged }: { state: AppState; onChanged: () => vo
         </select>
         <span>后从剪贴板清除</span>
       </div>
-      <p className="muted small">密码库文件：<code className="path">{state.vault.file ?? '（还没有建）'}</code>。素库从不保存主密码，也不会把密码写进日志或备份。电脑锁屏、睡眠时也会立即锁定。</p>
+      <p className="muted small">密码库文件：<code className="path">{state.vault.file ?? '（还没有建）'}</code>。文枢从不保存主密码，也不会把密码写进日志或备份。电脑锁屏、睡眠时也会立即锁定。</p>
     </div>
   );
 }
@@ -642,7 +643,7 @@ function AiTab({ onChanged, platform }: { onChanged: () => void; platform: strin
     return r;
   };
   const toggle = async (on: boolean) => {
-    if (on && !(await confirmDialog('打开 AI', <>打开后，只有在你点「AI 起草」或「AI 回答」时，素库才会把<b>相关的文字</b>发送到你填写的地址：<br /><span className="mono">{f.baseUrl || '（还没填）'}</span><br />其它时候不联网。随时可以再关掉。</>, '打开'))) return;
+    if (on && !(await confirmDialog('打开 AI', <>打开后，只有在你点「AI 起草」或「AI 回答」时，文枢才会把<b>相关的文字</b>发送到你填写的地址：<br /><span className="mono">{f.baseUrl || '（还没填）'}</span><br />其它时候不联网。随时可以再关掉。</>, '打开'))) return;
     await save(on, true);
   };
   const runTest = async () => {
@@ -671,12 +672,12 @@ function AiTab({ onChanged, platform }: { onChanged: () => void; platform: strin
   return (
     <div className="ai-form" data-testid="ai-tab">
       <h3>AI 模型（可选，默认关闭）</h3>
-      <p className="muted">素库的全部功能不用 AI 都能用，默认也不联网。想让 AI 帮忙分析乱文件、起草知识条目、归纳回答，可以在这里接一个模型：本机的（Ollama、LM Studio）或云上的都行，只要是 OpenAI 兼容的接口。</p>
+      <p className="muted">文枢的全部功能不用 AI 都能用，默认也不联网。想让 AI 帮忙分析乱文件、起草知识条目、归纳回答，可以在这里接一个模型：本机的（Ollama、LM Studio）或云上的都行，只要是 OpenAI 兼容的接口。</p>
       <div className={`ai-switch ${st.config.enabled ? 'on' : ''}`}>
         <label className="switch"><input type="checkbox" checked={st.config.enabled} onChange={(e) => toggle(e.target.checked)} data-testid="ai-enabled" /><span /></label>
         <div>
           <b data-testid="ai-state">{st.config.enabled ? (st.ready ? 'AI 已开启' : 'AI 已开启，但设置不完整') : 'AI 未开启'}</b>
-          <div className="muted small">{st.config.enabled ? '只在你点「AI 分析文件」「AI 起草」「AI 回答」「测试连接」时才发送请求。' : '现在素库不会向任何地址发送任何内容。'}</div>
+          <div className="muted small">{st.config.enabled ? '只在你点「AI 分析文件」「AI 起草」「AI 回答」「测试连接」时才发送请求。' : '现在文枢不会向任何地址发送任何内容。'}</div>
         </div>
       </div>
       <label className="form-row"><span>接口地址（Base URL）</span>
@@ -711,7 +712,7 @@ function AiTab({ onChanged, platform }: { onChanged: () => void; platform: strin
         <input className="input mono" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={st.hasKey ? '已保存（不显示）。要换的话在这里填新的' : '没有就留空'} autoComplete="off" data-testid="ai-key" />
       </label>
       <div className="muted small" style={{ margin: '-6px 0 12px' }}>
-        {st.encryption ? `Key 用${platform === 'win32' ? ' Windows 的加密功能（DPAPI）' : '系统自带的加密功能'}加密后单独存在本机，不进数据库，也不进备份文件。` : <span className="warn-text">这台电脑的系统加密服务不可用，素库不会保存 Key（只能用不需要 Key 的本机模型）。</span>}
+        {st.encryption ? `Key 用${platform === 'win32' ? ' Windows 的加密功能（DPAPI）' : '系统自带的加密功能'}加密后单独存在本机，不进数据库，也不进备份文件。` : <span className="warn-text">这台电脑的系统加密服务不可用，文枢不会保存 Key（只能用不需要 Key 的本机模型）。</span>}
         {st.hasKey && <button className="link" onClick={() => attempt(async () => load(await api.aiClearKey()), '已删除保存的 Key')} data-testid="ai-key-clear">删除已保存的 Key</button>}
       </div>
       {st.problem && (f.baseUrl || f.model) && <div className="notice warn">{st.problem}</div>}

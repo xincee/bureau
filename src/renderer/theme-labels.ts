@@ -27,10 +27,12 @@ const EXACT: Record<string, string> = {
   社媒素材: 'SOCIAL',
   行政台账: 'ADMIN',
   手机号与社媒矩阵: 'PHONES & SOCIAL',
+  公章与用印: 'SEALS',
   物料登记与领用: 'SUPPLIES',
   按人交接清单: 'HANDOVER',
   密码保险箱: 'VAULT',
   欢迎使用素库: 'WELCOME',
+  '欢迎使用文枢 · Bureau': 'WELCOME',
   收件箱是空的: 'ALL CLEAR',
   // default categories
   原始视频: 'RAW FOOTAGE',
@@ -133,6 +135,7 @@ const PREFIX: [string, string][] = [
   ['添加提醒', 'ADD REMINDER'],
   ['填字段', 'FILL FIELDS'],
   ['素库 v', 'ABOUT'],
+  ['文枢 · Bureau', 'ABOUT'],
   ['选一段原文', 'PICK TEXT'],
   ['引用它的知识', 'CITED BY'],
 ];

@@ -29,13 +29,17 @@ import type { DailySummary, DailyDriveStat, DailyReminderBrief } from '../core/d
 import type { OnboardingTemplate, OnboardingTemplateId, OwnerGuess, QuickFolderOption, OnboardingSummary, OnboardingResult } from '../core/onboarding';
 import type { WorkLogRange, WorkLogAction, WorkLogOptions, WorkLogItem, WorkLogProjectGroup, WorkLogDay, WorkLogResult } from '../core/worklog';
 import {
-  ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL,
-  type AdminItemMode, type AdminItemStatus, type AdminLogAction, type AdminPhoneStatus, type AdminSocialStatus,
+  ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_LOG_ACTION_LABEL, ADMIN_PHONE_STATUS_LABEL,
+  ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, formatAdminLogAction,
+  type AdminItemMode, type AdminItemStatus, type AdminLogAction, type AdminPhoneStatus,
+  type AdminSocialStatus, type SealMeta, type SealMode,
 } from '../core/adminMeta';
 import type {
-  AdminItem, AdminItemInput, AdminLog, AdminPhone, AdminPhoneInput,
-  AdminSocialAccount, AdminSocialAccountInput, AdminSummary, CheckoutInput, PersonHandover,
+  AdjustAdminItemInput, AdminItem, AdminItemInput, AdminLog, AdminPhone, AdminPhoneInput,
+  AdminSocialAccount, AdminSocialAccountInput, AdminSummary, BatchCheckoutInput, BatchReturnInput,
+  CheckoutInput, PersonHandover, RecordSealInput,
 } from '../core/admin';
+import type { CrossPageStampOption, StampPlacement } from '../core/stamp';
 
 export type { FileRow, QueryFilter, RootRec, SmartFolder, AppConfig, VersionGroupInfo, FieldDef, NewFieldDef, Plan, OpLog, NamingRule, BatchRec };
 export type { TagInfo, UnfinishedKind, MetaSnapshot, ContentMode, TriageKey, ReminderItem, NewReminder, Rule, NewRule, FilePlan, RuleLogRec, QueueItem, Condition, Action, Trigger, Change };
@@ -68,11 +72,15 @@ export type { DailySummary, DailyDriveStat, DailyReminderBrief };
 export type { OnboardingTemplate, OnboardingTemplateId, OwnerGuess, QuickFolderOption, OnboardingSummary, OnboardingResult };
 export type { WorkLogRange, WorkLogAction, WorkLogOptions, WorkLogItem, WorkLogProjectGroup, WorkLogDay, WorkLogResult };
 export type {
-  AdminItem, AdminItemInput, AdminItemMode, AdminItemStatus, AdminLog, AdminLogAction,
+  AdjustAdminItemInput, AdminItem, AdminItemInput, AdminItemMode, AdminItemStatus, AdminLog, AdminLogAction,
   AdminPhone, AdminPhoneInput, AdminPhoneStatus, AdminSocialAccount, AdminSocialAccountInput,
-  AdminSocialStatus, AdminSummary, CheckoutInput, PersonHandover,
+  AdminSocialStatus, AdminSummary, BatchCheckoutInput, BatchReturnInput, CheckoutInput,
+  CrossPageStampOption, PersonHandover, RecordSealInput, SealMeta, SealMode, StampPlacement,
 };
-export { ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL };
+export {
+  ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_LOG_ACTION_LABEL, ADMIN_PHONE_STATUS_LABEL,
+  ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, formatAdminLogAction,
+};
 
 export interface QuickSearchStatus { enabled: boolean; shortcut: string; registered: boolean; error: string | null }
 export interface QuickSearchResult { files: FileRow[]; kb: KbEntry[] }
@@ -362,15 +370,36 @@ export const api = {
   onboardingQuickFolders: () => call<QuickFolderOption[]>('onboardingQuickFolders'),
   onboardingPreview: (folders: string[], templateId: string) => call<OnboardingSummary>('onboardingPreview', folders, templateId),
   onboardingApply: (folders: string[], templateId: string, contentMode: ContentMode = 'off') => call<OnboardingResult>('onboardingApply', folders, templateId, contentMode),
-  // ---- v0.4.5 行政台账（物料登记领用 + 工作手机号及名下社媒账号）
+  // ---- v0.4.5+ 行政台账（物料登记领用 + 公章软件盖章 + 工作手机号及名下社媒账号）
   adminSummary: () => call<AdminSummary>('adminSummary'),
   adminListItems: (filter: { q?: string; category?: string; mode?: string; onlyLow?: boolean } = {}) => call<AdminItem[]>('adminListItems', filter),
   adminSaveItem: (input: AdminItemInput) => call<AdminItem>('adminSaveItem', input),
   adminDeleteItem: (id: number) => call<void>('adminDeleteItem', id),
-  adminListLogs: (opts: { itemId?: number; person?: string; onlyOpenLoans?: boolean; limit?: number } = {}) => call<AdminLog[]>('adminListLogs', opts),
+  adminListLogs: (opts: { itemId?: number; person?: string; onlyOpenLoans?: boolean; action?: AdminLogAction; category?: string; batchId?: string; limit?: number } = {}) => call<AdminLog[]>('adminListLogs', opts),
   adminCheckoutItem: (input: CheckoutInput) => call<{ item: AdminItem; log: AdminLog }>('adminCheckoutItem', input),
-  adminReturnLoan: (logId: number, qty?: number, note = '') => call<{ item: AdminItem; log: AdminLog }>('adminReturnLoan', logId, qty, note),
-  adminRestockItem: (itemId: number, qty: number, person = '', note = '') => call<AdminItem>('adminRestockItem', itemId, qty, person, note),
+  adminReturnLoan: (logId: number, qty?: number, note = '', opts: { fileId?: number | null } = {}) => call<{ item: AdminItem; log: AdminLog }>('adminReturnLoan', logId, qty, note, opts),
+  adminRestockItem: (itemId: number, qty: number, person = '', note = '', opts: { fileId?: number | null; supplier?: string; unitPrice?: string } = {}) => call<AdminItem>('adminRestockItem', itemId, qty, person, note, opts),
+  adminAdjustItem: (input: AdjustAdminItemInput) => call<{ item: AdminItem; log: AdminLog }>('adminAdjustItem', input),
+  adminRecordSeal: (input: RecordSealInput) => call<{ item: AdminItem; log: AdminLog }>('adminRecordSeal', input),
+  adminBatchCheckout: (input: BatchCheckoutInput) => call<{ batchId: string; logs: AdminLog[] }>('adminBatchCheckout', input),
+  adminBatchReturn: (input: BatchReturnInput) => call<{ returnedCount: number }>('adminBatchReturn', input),
+  adminExportSealLedger: (opts: { itemId?: number } = {}) => call<string>('adminExportSealLedger', opts),
+  adminPickImageFile: () => call<{ name: string; dataUrl: string } | null>('adminPickImageFile'),
+  adminApplySeal: (input: {
+    sealItemId: number;
+    sourceFileId: number;
+    person: string;
+    department?: string;
+    counterparty?: string;
+    purpose: string;
+    approver?: string;
+    sealPin?: string;
+    note?: string;
+    placements?: StampPlacement[];
+    crossPage?: CrossPageStampOption;
+    stampedImageBase64?: string;
+    targetMode?: 'same-folder' | 'inbox';
+  }) => call<{ file: FileRow; log: AdminLog; item: AdminItem; outPath: string }>('adminApplySeal', input),
   adminListPhones: (filter: { q?: string; status?: string; platform?: string; holder?: string } = {}) => call<AdminPhone[]>('adminListPhones', filter),
   adminSavePhone: (input: AdminPhoneInput) => call<AdminPhone>('adminSavePhone', input),
   adminDeletePhone: (id: number) => call<void>('adminDeletePhone', id),

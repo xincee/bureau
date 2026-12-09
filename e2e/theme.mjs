@@ -261,7 +261,7 @@ export async function runThemeRestart({ electron, require, appDir, runDir, check
   let app = await launch();
   try {
     const page = await app.firstWindow();
-    await page.getByText('欢迎使用素库', { exact: false }).first().waitFor({ timeout: 30000 });
+    await page.getByText(/欢迎使用(文枢|素库)/, { exact: false }).first().waitFor({ timeout: 30000 });
     const first = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, search: location.search }));
     const cfg = await page.evaluate(() => window.suku.call('getState').then((s) => s.config.theme));
     check(`主题：全新的数据目录用这个安装包的默认主题（${expected}）`, first.theme === expected && cfg === expected, JSON.stringify({ ...first, cfg }));
@@ -280,7 +280,7 @@ export async function runThemeRestart({ electron, require, appDir, runDir, check
     // must already have put the theme on <html>.
     await page.waitForFunction(() => location.protocol === 'suku:' && !!document.body, null, { polling: 5, timeout: 30000 });
     const early = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, search: location.search }));
-    await page.getByText('欢迎使用素库', { exact: false }).first().waitFor({ timeout: 30000 });
+    await page.getByText(/欢迎使用(文枢|素库)/, { exact: false }).first().waitFor({ timeout: 30000 });
     const st = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, bg: getComputedStyle(document.body).backgroundColor }));
     const cfg = await page.evaluate(() => window.suku.call('getState').then((s) => s.config.theme));
     const winBg = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.isVisible())?.getBackgroundColor());

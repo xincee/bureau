@@ -4,6 +4,7 @@ import { app, BrowserWindow, clipboard, dialog, shell } from 'electron';
 import { ContentIndex, contentJobKind, eligibleExts, extractDocText, DOC_EXT, OCR_IMAGE_EXT, PDF_EXT } from '../core/content';
 import * as reminders from '../core/reminders';
 import * as admin from '../core/admin';
+import { nextStampedPath, parsePngDataUrl, stampPdfBytes, type CrossPageStampOption, type StampPlacement } from '../core/stamp';
 import * as rules from '../core/rules';
 import * as publish from '../core/publish';
 import { DEFAULT_GEN, generatePassword, passwordStrength, Vault, type EntryInput, type GenOptions } from '../core/vault';
@@ -717,7 +718,7 @@ export class Api {
     if (show.length && notify && this.store.getConfig().notifyReminders !== false) {
       const first = show[0];
       const body = show.length === 1 ? `${first.title}\n${reminders.reminderText(first)}` : `${first.title}，${reminders.reminderText(first)}\n共 ${show.length} 项到期提醒，打开素库查看`;
-      this.hooks.notify?.('素库 · 到期提醒', body);
+      this.hooks.notify?.('文枢 · 到期提醒', body);
     }
     if (daily) this.store.setKv('reminders_notified_day', today);
     if (fresh.length) reminders.markNotified(this.store, fresh);
@@ -1771,7 +1772,7 @@ export class Api {
     this.aiRuns.delete(runId);
   }
 
-  // ------------------------------------------------------------------ admin registry (v0.4.5)
+  // ------------------------------------------------------------------ admin registry & seal stamping (v0.4.5+)
   adminSummary() {
     return admin.adminSummary(this.store);
   }
@@ -1790,11 +1791,152 @@ export class Api {
   adminCheckoutItem(input: admin.CheckoutInput) {
     return admin.checkoutAdminItem(this.store, input);
   }
-  adminReturnLoan(logId: number, qty?: number, note = '') {
-    return admin.returnAdminLoan(this.store, logId, qty, note);
+  adminReturnLoan(logId: number, qty?: number, note = '', opts: { fileId?: number | null } = {}) {
+    return admin.returnAdminLoan(this.store, logId, qty, note, opts);
   }
-  adminRestockItem(itemId: number, qty: number, person = '', note = '') {
-    return admin.restockAdminItem(this.store, itemId, qty, person, note);
+  adminRestockItem(itemId: number, qty: number, person = '', note = '', opts: { fileId?: number | null; supplier?: string; unitPrice?: string } = {}) {
+    return admin.restockAdminItem(this.store, itemId, qty, person, note, opts);
+  }
+  adminAdjustItem(input: admin.AdjustAdminItemInput) {
+    return admin.adjustAdminItem(this.store, input);
+  }
+  adminRecordSeal(input: admin.RecordSealInput) {
+    return admin.recordSealUsage(this.store, input);
+  }
+  adminBatchCheckout(input: admin.BatchCheckoutInput) {
+    return admin.batchCheckoutAdminItems(this.store, input);
+  }
+  adminBatchReturn(input: admin.BatchReturnInput) {
+    return admin.batchReturnAdminLoans(this.store, input);
+  }
+  adminExportSealLedger(opts: { itemId?: number } = {}) {
+    return admin.exportSealLedgerMarkdown(this.store, opts);
+  }
+  async adminPickImageFile(): Promise<{ name: string; dataUrl: string } | null> {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择印章图片（支持 PNG 透明底或白底红章照片）',
+      properties: ['openFile'],
+      filters: [{ name: '印章图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+    });
+    const fp = r.canceled ? null : r.filePaths[0];
+    if (!fp) return null;
+    const st = fs.statSync(fp);
+    if (st.size > 10 * 1024 * 1024) throw new Error('图片超过 10MB，请压缩后再导入');
+    const ext = path.extname(fp).toLowerCase().replace(/^\./, '');
+    const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+    const b64 = fs.readFileSync(fp).toString('base64');
+    return { name: path.basename(fp), dataUrl: `data:${mime};base64,${b64}` };
+  }
+  async adminApplySeal(input: {
+    sealItemId: number;
+    sourceFileId: number;
+    person: string;
+    department?: string;
+    counterparty?: string;
+    purpose: string;
+    approver?: string;
+    sealPin?: string;
+    note?: string;
+    placements?: StampPlacement[];
+    crossPage?: CrossPageStampOption;
+    stampedImageBase64?: string;
+    targetMode?: 'same-folder' | 'inbox';
+  }) {
+    const person = String(input.person ?? '').trim();
+    if (!person) throw new Error('请填写用印申请人');
+    const purpose = String(input.purpose ?? '').trim();
+    if (!purpose) throw new Error('请填写用印事由');
+
+    const source = this.store.getFile(Number(input.sourceFileId));
+    if (!source) throw new Error('找不到要盖章的文件');
+    const sourceRoot = this.store.getRoot(source.rootId);
+    if (!sourceRoot?.online || !fs.existsSync(source.path)) {
+      throw new Error('原文件当前离线或已被移走，无法盖章');
+    }
+    const sealItem = admin.listAdminItems(this.store).find((x) => x.id === Number(input.sealItemId));
+    if (!sealItem) throw new Error('找不到选择的印章');
+    if (sealItem.status === 'retired') throw new Error('该印章已标记停用/报废，无法用印');
+    if (!sealItem.sealImage) throw new Error('该印章尚未上传电子印章透明底图，请先在印章卡片点击「编辑」上传或抠图');
+    admin.verifyAdminSealPin(this.store, sealItem.id, input.sealPin);
+
+    const srcExt = source.ext.toLowerCase();
+    let outBytes: Buffer | Uint8Array;
+    let outExt: string;
+    let stampedPages: number[] = [1];
+    let crossPageApplied = false;
+
+    if (srcExt === 'pdf') {
+      const pdfBytes = fs.readFileSync(source.path);
+      const sealPng = parsePngDataUrl(sealItem.sealImage);
+      const stamped = await stampPdfBytes(pdfBytes, sealPng, input.placements ?? [], input.crossPage);
+      outBytes = stamped.bytes;
+      outExt = '.pdf';
+      stampedPages = stamped.stampedPages;
+      crossPageApplied = stamped.crossPageApplied;
+    } else if (['png', 'jpg', 'jpeg', 'webp'].includes(srcExt)) {
+      const rawUrl = String(input.stampedImageBase64 ?? '').trim();
+      const m = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=\s]+)$/.exec(rawUrl);
+      if (!m) throw new Error('请先在文档画布上点击放置印章后再保存');
+      outBytes = Buffer.from(m[2].replace(/\s+/g, ''), 'base64');
+      outExt = m[1] === 'jpeg' ? '.jpg' : '.png';
+    } else {
+      throw new Error(`暂不支持给 .${source.ext} 文件直接视觉盖章（支持 PDF / PNG / JPG / WebP）`);
+    }
+
+    const extDir = externalInboxDir(this.paths.userData);
+    let targetRoot = sourceRoot;
+    let outDir = path.dirname(source.path);
+    if (sourceRoot.mode !== 'managed' || input.targetMode === 'inbox') {
+      fs.mkdirSync(extDir, { recursive: true });
+      targetRoot = this.store.listRoots().find((r) => sameFsPath(r.path, extDir)) ?? this.store.addRoot(extDir, 'readonly', '桌面与右键收进', 'off');
+      outDir = extDir;
+    }
+    const outPath = nextStampedPath(outDir, source.name, outExt, (p) => fs.existsSync(p));
+    const tmp = `${outPath}.suku.tmp`;
+
+    const w = this.watchers.get(targetRoot.id);
+    this.busyRoots.add(targetRoot.id);
+    if (w) w.paused = true;
+    let addedRow: ReturnType<Store['getFile']> | undefined;
+    try {
+      fs.writeFileSync(tmp, outBytes);
+      fs.renameSync(tmp, outPath);
+      const res = await scanRoot(this.store, targetRoot, { paths: [outPath] });
+      addedRow = this.store.getFileByPath(outPath) ?? (res.newIds[0] ? this.store.getFile(res.newIds[0]) : undefined);
+      if (!addedRow) throw new Error(`已写入文件但未能索引：${outPath}`);
+      if (source.category) this.store.setCategory([addedRow.id], source.category);
+      this.store.attachDerivedVersion(source.id, addedRow.id, '已盖章', purpose);
+      this.afterScan(res.newIds, res.updatedIds);
+      addedRow = this.store.getFile(addedRow.id)!;
+    } finally {
+      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+      w?.discard();
+      if (w) w.paused = false;
+      this.busyRoots.delete(targetRoot.id);
+    }
+
+    const logged = admin.recordSealUsage(this.store, {
+      itemId: sealItem.id,
+      mode: 'digital',
+      person,
+      department: input.department,
+      counterparty: input.counterparty,
+      purpose,
+      approver: input.approver,
+      copies: 1,
+      crossPage: crossPageApplied,
+      pages: stampedPages,
+      sourceFileId: source.id,
+      sourceFileName: source.name,
+      fileId: addedRow.id,
+      sealPin: input.sealPin,
+      note: input.note,
+    });
+    this.store.save();
+    this.emit({ type: 'index-changed', added: 1 });
+    this.hooks.trayRefresh?.();
+    return { file: addedRow, log: logged.log, item: logged.item, outPath };
   }
   adminListPhones(filter: Parameters<typeof admin.listAdminPhones>[1] = {}) {
     return admin.listAdminPhones(this.store, filter);

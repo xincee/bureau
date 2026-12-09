@@ -1,10 +1,21 @@
-/** Pure browser-safe constants & labels for Administrative Asset & Phone/Social Registry. */
+/** Pure browser-safe constants, types & labels for Administrative Asset, E-Seal Stamping & Phone/Social Registry. */
 
 export type AdminItemMode = 'reusable' | 'consumable';
 export type AdminItemStatus = 'normal' | 'repair' | 'retired';
-export type AdminLogAction = 'checkout' | 'return' | 'restock' | 'adjust';
+export type AdminLogAction = 'checkout' | 'return' | 'restock' | 'adjust' | 'seal';
 export type AdminPhoneStatus = 'active' | 'idle' | 'suspended' | 'canceled';
 export type AdminSocialStatus = 'active' | 'warming' | 'limited' | 'banned' | 'handover';
+export type SealMode = 'digital' | 'cabinet';
+
+export interface SealMeta {
+  mode: SealMode;
+  approver?: string;
+  copies?: number;
+  crossPage?: boolean;
+  pages?: number[];
+  sourceFileId?: number | null;
+  sourceFileName?: string;
+}
 
 export const ADMIN_ITEM_CATEGORIES = ['工作手机', '拍摄器材', '展品样品', '宣传物料', '办公设备', '办公耗材', '证件印章', '其他'] as const;
 export const ADMIN_SOCIAL_PLATFORMS = ['TikTok', 'Instagram', 'YouTube', 'Facebook', 'X', '小红书', '抖音', '视频号', '微信', 'WhatsApp', 'LinkedIn', '独立站/邮箱'] as const;
@@ -29,3 +40,20 @@ export const ADMIN_ITEM_STATUS_LABEL: Record<AdminItemStatus, string> = {
   repair: '维修中',
   retired: '已报废',
 };
+
+export const ADMIN_LOG_ACTION_LABEL: Record<AdminLogAction, string> = {
+  checkout: '借出',
+  return: '归还',
+  restock: '补货',
+  adjust: '盘点核销',
+  seal: '用印',
+};
+
+export function formatAdminLogAction(action: AdminLogAction, itemMode?: AdminItemMode, sealMode?: SealMode): string {
+  if (action === 'checkout') return itemMode === 'reusable' ? '借出' : '领用';
+  if (action === 'return') return '归还';
+  if (action === 'restock') return '补货';
+  if (action === 'adjust') return '盘点核销';
+  if (action === 'seal') return sealMode === 'digital' ? '软件盖章' : '在柜用印';
+  return ADMIN_LOG_ACTION_LABEL[action] ?? action;
+}

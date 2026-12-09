@@ -96,7 +96,7 @@ try {
   const call = (m, ...a) => page.evaluate(([m, a]) => window.suku.call(m, ...a), [m, a]);
 
   // ------------------------------------------------------------------ 1. 首次使用十分钟理好向导
-  await page.getByText('欢迎使用素库').first().waitFor({ timeout: 30000 });
+  await page.getByText(/欢迎使用(文枢|素库)/).first().waitFor({ timeout: 30000 });
   await page.getByTestId('onboarding-open').click();
   await page.getByTestId('onboarding-step-1').waitFor();
   await page.getByTestId('onboarding-quick-desktop').waitFor({ timeout: 10000 });

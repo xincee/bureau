@@ -271,20 +271,26 @@ CREATE TABLE IF NOT EXISTS project_edges (id TEXT NOT NULL, project_id INTEGER N
 CREATE TABLE IF NOT EXISTS project_notes (project_id INTEGER PRIMARY KEY, body TEXT DEFAULT '', updated_at INTEGER);
 `;
 
-/** Tables for v0.4.5 administrative registry (supply check-out + work phone numbers & bound social accounts). */
+/** Tables for v0.4.5+ administrative registry (supplies, seals/stamping, work phones & bound social accounts). */
 const SCHEMA_ADMIN = `
 CREATE TABLE IF NOT EXISTS admin_items (
   id INTEGER PRIMARY KEY, code TEXT DEFAULT '', name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '办公耗材',
   mode TEXT NOT NULL DEFAULT 'reusable', spec TEXT DEFAULT '', unit TEXT DEFAULT '件',
   total_qty INTEGER NOT NULL DEFAULT 1, available_qty INTEGER NOT NULL DEFAULT 1, min_stock INTEGER DEFAULT 0,
   location TEXT DEFAULT '', custodian TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'normal',
-  file_id INTEGER, file_name TEXT DEFAULT '', note TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER
+  file_id INTEGER, file_name TEXT DEFAULT '', note TEXT DEFAULT '',
+  supplier TEXT DEFAULT '', unit_price TEXT DEFAULT '',
+  seal_image TEXT DEFAULT '', seal_mm REAL DEFAULT 42, seal_pin_hash TEXT DEFAULT '',
+  created_at INTEGER, updated_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_admin_items_file ON admin_items(file_id);
 CREATE TABLE IF NOT EXISTS admin_logs (
   id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, action TEXT NOT NULL, qty INTEGER NOT NULL,
   person TEXT NOT NULL DEFAULT '', department TEXT DEFAULT '', purpose TEXT DEFAULT '', due_date TEXT DEFAULT '',
-  returned_qty INTEGER NOT NULL DEFAULT 0, returned_at INTEGER, note TEXT DEFAULT '', created_at INTEGER
+  returned_qty INTEGER NOT NULL DEFAULT 0, returned_at INTEGER, note TEXT DEFAULT '',
+  file_id INTEGER, file_name TEXT DEFAULT '', batch_id TEXT DEFAULT '',
+  counterparty TEXT DEFAULT '', tracking_no TEXT DEFAULT '', seal_meta TEXT DEFAULT '',
+  created_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_admin_logs_item ON admin_logs(item_id);
 CREATE TABLE IF NOT EXISTS admin_phones (
@@ -427,9 +433,22 @@ export class Store {
     this.addColumn('project_edges', 'meta_json', "TEXT DEFAULT ''");
   }
 
-  /** v0.4.5 administrative registry tables. Runs unconditionally so existing v4 DBs also upgrade cleanly. */
+  /** v0.4.5+ administrative registry tables & idempotent v0.4.6 columns. Runs unconditionally so existing DBs upgrade cleanly. */
   private migrateAdmin() {
     this.db.exec(SCHEMA_ADMIN);
+    this.addColumn('admin_items', 'supplier', "TEXT DEFAULT ''");
+    this.addColumn('admin_items', 'unit_price', "TEXT DEFAULT ''");
+    this.addColumn('admin_items', 'seal_image', "TEXT DEFAULT ''");
+    this.addColumn('admin_items', 'seal_mm', 'REAL DEFAULT 42');
+    this.addColumn('admin_items', 'seal_pin_hash', "TEXT DEFAULT ''");
+    this.addColumn('admin_logs', 'file_id', 'INTEGER');
+    this.addColumn('admin_logs', 'file_name', "TEXT DEFAULT ''");
+    this.addColumn('admin_logs', 'batch_id', "TEXT DEFAULT ''");
+    this.addColumn('admin_logs', 'counterparty', "TEXT DEFAULT ''");
+    this.addColumn('admin_logs', 'tracking_no', "TEXT DEFAULT ''");
+    this.addColumn('admin_logs', 'seal_meta', "TEXT DEFAULT ''");
+    this.db.exec('CREATE INDEX IF NOT EXISTS ix_admin_logs_file ON admin_logs(file_id)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS ix_admin_logs_batch ON admin_logs(batch_id)');
   }
 
   // ---------------------------------------------------------------- low level
@@ -593,8 +612,9 @@ export class Store {
       this.db.run('DELETE FROM rule_runs WHERE file_id = ?', [id]);
       // v0.4: knowledge entries keep the source (shown as missing) with the file's last known name and path.
       this.db.run('UPDATE kb_sources SET file_name = COALESCE((SELECT name FROM files WHERE id = ?), file_name), file_path = COALESCE((SELECT path FROM files WHERE id = ?), file_path), file_id = NULL WHERE file_id = ?', [id, id, id]);
-      // v0.4.5: administrative records keep their last known linked file name when the file leaves the index.
+      // v0.4.5+: administrative records keep their last known linked file name when the file leaves the index.
       this.db.run('UPDATE admin_items SET file_name = COALESCE((SELECT name FROM files WHERE id = ?), file_name), file_id = NULL WHERE file_id = ?', [id, id]);
+      this.db.run('UPDATE admin_logs SET file_name = COALESCE((SELECT name FROM files WHERE id = ?), file_name), file_id = NULL WHERE file_id = ?', [id, id]);
       this.db.run('UPDATE admin_phones SET file_name = COALESCE((SELECT name FROM files WHERE id = ?), file_name), file_id = NULL WHERE file_id = ?', [id, id]);
       const g = this.get<{ group_id: number }>('SELECT group_id FROM version_members WHERE file_id = ?', [id]);
       this.db.run('DELETE FROM version_members WHERE file_id = ?', [id]);
@@ -1361,6 +1381,28 @@ export class Store {
   setVersionMeta(fileId: number, patch: { mark?: string; note?: string }) {
     if (patch.mark !== undefined) this.run('UPDATE version_members SET mark = ? WHERE file_id = ?', [patch.mark, fileId]);
     if (patch.note !== undefined) this.run('UPDATE version_members SET note = ? WHERE file_id = ?', [patch.note, fileId]);
+  }
+  /** Attach a derived artifact (e.g. stamped PDF) to the source file's version group, creating one if absent. */
+  attachDerivedVersion(sourceFileId: number, derivedFileId: number, mark = '已盖章', note = ''): VersionGroupInfo {
+    const existing = this.get<{ group_id: number }>('SELECT group_id FROM version_members WHERE file_id = ?', [sourceFileId]);
+    if (!existing) {
+      const gid = this.createVersionGroup([sourceFileId, derivedFileId]);
+      this.setVersionMeta(derivedFileId, { mark, note });
+      return this.getVersionGroup(gid)!;
+    }
+    const groupId = Number(existing.group_id);
+    this.transaction(() => {
+      const prev = this.get<{ group_id: number }>('SELECT group_id FROM version_members WHERE file_id = ?', [derivedFileId]);
+      if (prev) {
+        this.db.run('DELETE FROM version_members WHERE file_id = ?', [derivedFileId]);
+        if (Number(prev.group_id) !== groupId) this.fixGroup(Number(prev.group_id));
+      }
+      const maxNo = Number(this.get<{ n: number }>('SELECT COALESCE(MAX(version_no), 0) AS n FROM version_members WHERE group_id = ?', [groupId])!.n);
+      this.db.run('INSERT INTO version_members (group_id, file_id, version_no, mark, note) VALUES (?, ?, ?, ?, ?)', [groupId, derivedFileId, maxNo + 1, mark, note]);
+      this.db.run('UPDATE version_groups SET current_file_id = ? WHERE id = ?', [derivedFileId, groupId]);
+    });
+    this.touch();
+    return this.getVersionGroup(groupId)!;
   }
   removeFromGroup(fileId: number) {
     const g = this.get<{ group_id: number }>('SELECT group_id FROM version_members WHERE file_id = ?', [fileId]);

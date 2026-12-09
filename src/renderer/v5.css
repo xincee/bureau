@@ -1938,3 +1938,269 @@ body.v5-quick-page {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
 }
 
+/* ============================================================ 8. v0.4.6 公章软件盖章工作台 & 行政盘点/打包样式 */
+
+.v5-status-pill.log-seal {
+  background: color-mix(in srgb, var(--danger) 14%, var(--panel));
+  color: var(--danger);
+  font-weight: 600;
+}
+.v5-status-pill.log-adjust {
+  background: var(--violet-bg);
+  color: var(--violet-text);
+}
+
+.v5-seal-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v5-seal-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.v5-seal-thumb,
+.v5-cutout-preview {
+  width: 68px;
+  height: 68px;
+  flex: none;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background-color: #f4f4f6;
+  background-image:
+    linear-gradient(45deg, rgba(120, 120, 130, 0.14) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(120, 120, 130, 0.14) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(120, 120, 130, 0.14) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(120, 120, 130, 0.14) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+.v5-seal-thumb img,
+.v5-cutout-preview img {
+  max-width: 90%;
+  max-height: 90%;
+  object-fit: contain;
+}
+.v5-seal-config-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+}
+.v5-cutout-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.v5-batch-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+}
+.v5-batch-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.v5-batch-pick-row.is-on {
+  border-color: var(--primary);
+}
+
+/* Seal Stamping Studio Modal */
+.v5-seal-studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+.v5-seal-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.v5-seal-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+}
+.v5-seal-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+}
+.v5-seal-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.v5-seal-file-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.v5-seal-file-opt:hover {
+  border-color: var(--primary);
+}
+.v5-seal-doc-bar,
+.v5-seal-page-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+}
+.v5-seal-stage {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--inset-bg) 80%, #000);
+  border: 1px solid var(--line);
+  max-height: 60vh;
+  overflow: auto;
+}
+.v5-seal-paper {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  background: #fff;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+  cursor: crosshair;
+  user-select: none;
+}
+.v5-seal-pdf-canvas,
+.v5-seal-img-preview {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: 55vh;
+}
+.v5-seal-draggable {
+  position: absolute;
+  cursor: grab;
+  border: 1.5px dashed transparent;
+  border-radius: 50%;
+  transition: border-color 0.12s;
+}
+.v5-seal-draggable:hover,
+.v5-seal-draggable.is-sel {
+  border-color: var(--primary);
+}
+.v5-seal-draggable:active {
+  cursor: grabbing;
+}
+.v5-seal-draggable img {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+.v5-seal-del {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--danger);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  display: none;
+  padding: 0;
+}
+.v5-seal-draggable:hover .v5-seal-del,
+.v5-seal-draggable.is-sel .v5-seal-del {
+  display: block;
+}
+.v5-seal-crosspage-guide {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  overflow: hidden;
+  pointer-events: none;
+  border-left: 1.5px dashed var(--danger);
+}
+.v5-seal-crosspage-guide img {
+  display: block;
+  height: auto;
+}
+.v5-seal-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.v5-seal-cross-box {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-theme^="hazard"] .v5-seal-card {
+  --cut: 10px;
+  border-color: var(--hz-frame);
+  box-shadow: none;
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+  background-image:
+    linear-gradient(135deg, var(--hz-frame) calc(var(--cut) * .7071 + 1.2px), transparent calc(var(--cut) * .7071 + 1.2px)),
+    linear-gradient(315deg, var(--hz-frame) calc(var(--cut) * .7071 + 1.2px), transparent calc(var(--cut) * .7071 + 1.2px));
+  background-size: calc(var(--cut) + 3px) calc(var(--cut) + 3px);
+  background-position: left top, right bottom;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+}
+
+

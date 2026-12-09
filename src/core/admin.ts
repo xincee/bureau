@@ -1,20 +1,40 @@
+import crypto from 'node:crypto';
 import type { SqlValue } from 'sql.js';
 import {
-  ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL,
-  type AdminItemMode, type AdminItemStatus, type AdminLogAction, type AdminPhoneStatus, type AdminSocialStatus,
+  ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_LOG_ACTION_LABEL, ADMIN_PHONE_STATUS_LABEL,
+  ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, formatAdminLogAction,
+  type AdminItemMode, type AdminItemStatus, type AdminLogAction, type AdminPhoneStatus,
+  type AdminSocialStatus, type SealMeta, type SealMode,
 } from './adminMeta';
 import { isYmd, ymd } from './reminders';
 import type { Store } from './store';
 
 /**
- * v0.4.5 Administrative Asset & Phone/Social Registry (行政台账).
- * - Physical supplies & reusable equipment with check-out / partial-return / restock audit logs.
+ * v0.4.5+ Administrative Asset, Seal Stamping & Phone/Social Registry (行政台账).
+ * - Physical supplies, exhibition kits & certificates/seals with check-out / return / restock / adjust / seal logs.
  * - Work phone numbers (SIM cards) bound to physical device assets + nested social media accounts.
- * - Per-person handover checklist uniting open loans, held SIM cards, and operated social accounts.
+ * - Per-person handover checklist & seal usage audit ledger export.
  */
 
-export type { AdminItemMode, AdminItemStatus, AdminLogAction, AdminPhoneStatus, AdminSocialStatus };
-export { ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL };
+export type { AdminItemMode, AdminItemStatus, AdminLogAction, AdminPhoneStatus, AdminSocialStatus, SealMeta, SealMode };
+export { ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_LOG_ACTION_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, formatAdminLogAction };
+
+const SEAL_PIN_SALT = 'suku:admin-seal:v1:';
+const MAX_SEAL_IMAGE_LEN = 2_800_000;
+
+export function hashSealPin(pin: string): string {
+  const cleanPin = String(pin ?? '').trim();
+  if (!cleanPin) return '';
+  return crypto.createHash('sha256').update(SEAL_PIN_SALT + cleanPin).digest('hex');
+}
+
+export function verifySealPin(hash: string, pin?: string): boolean {
+  const h = String(hash ?? '').trim();
+  if (!h) return true;
+  const actual = hashSealPin(pin ?? '');
+  if (!actual || actual.length !== h.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(actual, 'hex'), Buffer.from(h, 'hex'));
+}
 
 export interface AdminItem {
   id: number;
@@ -33,6 +53,11 @@ export interface AdminItem {
   fileId: number | null;
   fileName: string;
   note: string;
+  supplier: string;
+  unitPrice: string;
+  sealImage: string;
+  sealMm: number;
+  hasSealPin: boolean;
   createdAt: number;
   updatedAt: number;
   /** Live counts computed from related tables. */
@@ -57,6 +82,12 @@ export interface AdminItemInput {
   status?: AdminItemStatus;
   fileId?: number | null;
   note?: string;
+  supplier?: string;
+  unitPrice?: string;
+  sealImage?: string;
+  sealMm?: number;
+  /** undefined = keep existing on update; '' = clear PIN; non-empty = set/replace PIN. */
+  sealPin?: string;
 }
 
 export interface AdminLog {
@@ -64,6 +95,7 @@ export interface AdminLog {
   itemId: number;
   itemName: string;
   itemCode: string;
+  itemCategory: string;
   itemUnit: string;
   itemMode: AdminItemMode;
   action: AdminLogAction;
@@ -76,6 +108,12 @@ export interface AdminLog {
   returnedAt: number | null;
   remainingQty: number;
   note: string;
+  fileId: number | null;
+  fileName: string;
+  batchId: string;
+  counterparty: string;
+  trackingNo: string;
+  sealMeta: SealMeta | null;
   createdAt: number;
 }
 
@@ -87,6 +125,59 @@ export interface CheckoutInput {
   purpose?: string;
   dueDate?: string;
   note?: string;
+  fileId?: number | null;
+  counterparty?: string;
+  trackingNo?: string;
+  batchId?: string;
+}
+
+export interface AdjustAdminItemInput {
+  itemId: number;
+  mode: 'set_stock' | 'loss' | 'writeoff_loan';
+  newTotalQty?: number;
+  newAvailableQty?: number;
+  deltaQty?: number;
+  closeLoanId?: number;
+  person?: string;
+  purpose?: string;
+  note?: string;
+  fileId?: number | null;
+}
+
+export interface RecordSealInput {
+  itemId: number;
+  mode: SealMode;
+  person: string;
+  department?: string;
+  counterparty?: string;
+  purpose: string;
+  approver?: string;
+  copies?: number;
+  crossPage?: boolean;
+  pages?: number[];
+  sourceFileId?: number | null;
+  sourceFileName?: string;
+  fileId?: number | null;
+  sealPin?: string;
+  note?: string;
+}
+
+export interface BatchCheckoutInput {
+  items: { itemId: number; qty: number }[];
+  person: string;
+  department?: string;
+  purpose?: string;
+  dueDate?: string;
+  counterparty?: string;
+  trackingNo?: string;
+  fileId?: number | null;
+  note?: string;
+}
+
+export interface BatchReturnInput {
+  items: { logId: number; qty?: number }[];
+  note?: string;
+  fileId?: number | null;
 }
 
 export interface AdminSocialAccount {
@@ -169,6 +260,8 @@ export interface AdminSummary {
   openLoanCount: number;
   phoneCount: number;
   socialCount: number;
+  sealCount: number;
+  sealUsageCount: number;
 }
 
 export interface PersonHandover {
@@ -196,6 +289,36 @@ function normalizeDateField(raw: unknown, label: string): string {
   if (!s) return '';
   if (!isYmd(s)) throw new Error(`${label}格式不正确（应为 YYYY-MM-DD，例如 2026-12-31）`);
   return s;
+}
+
+function normalizeSealImage(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  if (!/^data:image\/png;base64,[A-Za-z0-9+/=\s]+$/.test(s)) {
+    throw new Error('电子印章底图必须是 PNG 透明底图');
+  }
+  if (s.length > MAX_SEAL_IMAGE_LEN) {
+    throw new Error('电子印章 PNG 图片过大，请裁剪或缩小到 2MB 以内');
+  }
+  return s;
+}
+
+function normalizeSealMm(raw: unknown, fallback = 42): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.round(Math.max(15, Math.min(120, n)) * 10) / 10;
+}
+
+function parseSealMeta(raw: unknown): SealMeta | null {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  try {
+    const o = JSON.parse(s);
+    if (o && typeof o === 'object') return o as SealMeta;
+  } catch {
+    /* ignore malformed meta */
+  }
+  return null;
 }
 
 // ------------------------------------------------------------------ Items & Logs
@@ -242,6 +365,11 @@ export function listAdminItems(store: Store, filter: { q?: string; category?: st
         fileId: r.file_id === null || r.file_id === undefined ? null : Number(r.file_id),
         fileName: String(r.live_fname ?? r.file_name ?? ''),
         note: String(r.note ?? ''),
+        supplier: String(r.supplier ?? ''),
+        unitPrice: String(r.unit_price ?? ''),
+        sealImage: String(r.seal_image ?? ''),
+        sealMm: normalizeSealMm(r.seal_mm, 42),
+        hasSealPin: !!String(r.seal_pin_hash ?? '').trim(),
         createdAt: Number(r.created_at ?? 0),
         updatedAt: Number(r.updated_at ?? 0),
         openLoanQty,
@@ -256,7 +384,7 @@ export function listAdminItems(store: Store, filter: { q?: string; category?: st
   const q = clean(filter.q).toLowerCase();
   if (q) {
     items = items.filter((x) =>
-      [x.code, x.name, x.category, x.spec, x.location, x.custodian, x.note, ...x.linkedPhones.map((p) => `${p.phoneNumber} ${p.label}`)]
+      [x.code, x.name, x.category, x.spec, x.location, x.custodian, x.supplier, x.unitPrice, x.note, ...x.linkedPhones.map((p) => `${p.phoneNumber} ${p.label}`)]
         .join(' ')
         .toLowerCase()
         .includes(q),
@@ -279,6 +407,8 @@ export function saveAdminItem(store: Store, input: AdminItemInput): AdminItem {
   const custodian = clean(input.custodian, 60);
   const status: AdminItemStatus = input.status === 'repair' || input.status === 'retired' ? input.status : 'normal';
   const note = clean(input.note, 500);
+  const supplier = clean(input.supplier, 120);
+  const unitPrice = clean(input.unitPrice, 80);
   const now = Date.now();
 
   if (input.id) {
@@ -298,19 +428,26 @@ export function saveAdminItem(store: Store, input: AdminItemInput): AdminItem {
       if (input.availableQty === undefined) nextAvail = Math.max(0, totalQty - loaned);
     }
     const { fileId, fileName } = resolveFileName(store, input.fileId === undefined ? (existing.file_id as number | null) : input.fileId, String(existing.file_name ?? ''));
+    const nextSealImage = input.sealImage === undefined ? String(existing.seal_image ?? '') : normalizeSealImage(input.sealImage);
+    const nextSealMm = input.sealMm === undefined ? normalizeSealMm(existing.seal_mm, 42) : normalizeSealMm(input.sealMm, 42);
+    const nextSealPinHash =
+      input.sealPin === undefined ? String(existing.seal_pin_hash ?? '') : input.sealPin === '' ? '' : hashSealPin(input.sealPin);
     store.run(
-      `UPDATE admin_items SET code=?, name=?, category=?, mode=?, spec=?, unit=?, total_qty=?, available_qty=?, min_stock=?, location=?, custodian=?, status=?, file_id=?, file_name=?, note=?, updated_at=? WHERE id=?`,
-      [code, name, category, mode, spec, unit, totalQty, nextAvail, minStock, location, custodian, status, fileId, fileName, note, now, input.id],
+      `UPDATE admin_items SET code=?, name=?, category=?, mode=?, spec=?, unit=?, total_qty=?, available_qty=?, min_stock=?, location=?, custodian=?, status=?, file_id=?, file_name=?, note=?, supplier=?, unit_price=?, seal_image=?, seal_mm=?, seal_pin_hash=?, updated_at=? WHERE id=?`,
+      [code, name, category, mode, spec, unit, totalQty, nextAvail, minStock, location, custodian, status, fileId, fileName, note, supplier, unitPrice, nextSealImage, nextSealMm, nextSealPinHash, now, input.id],
     );
     return listAdminItems(store).find((x) => x.id === input.id)!;
   }
 
   const availableQty = input.availableQty !== undefined ? Math.max(0, Math.min(totalQty, Math.floor(Number(input.availableQty)))) : totalQty;
   const { fileId, fileName } = resolveFileName(store, input.fileId);
+  const sealImage = input.sealImage ? normalizeSealImage(input.sealImage) : '';
+  const sealMm = normalizeSealMm(input.sealMm, 42);
+  const sealPinHash = input.sealPin ? hashSealPin(input.sealPin) : '';
   store.run(
-    `INSERT INTO admin_items (code, name, category, mode, spec, unit, total_qty, available_qty, min_stock, location, custodian, status, file_id, file_name, note, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [code, name, category, mode, spec, unit, totalQty, availableQty, minStock, location, custodian, status, fileId, fileName, note, now, now],
+    `INSERT INTO admin_items (code, name, category, mode, spec, unit, total_qty, available_qty, min_stock, location, custodian, status, file_id, file_name, note, supplier, unit_price, seal_image, seal_mm, seal_pin_hash, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [code, name, category, mode, spec, unit, totalQty, availableQty, minStock, location, custodian, status, fileId, fileName, note, supplier, unitPrice, sealImage, sealMm, sealPinHash, now, now],
   );
   const id = store.lastId();
   return listAdminItems(store).find((x) => x.id === id)!;
@@ -330,7 +467,10 @@ export function deleteAdminItem(store: Store, id: number) {
   store.touch();
 }
 
-export function listAdminLogs(store: Store, opts: { itemId?: number; person?: string; onlyOpenLoans?: boolean; limit?: number } = {}): AdminLog[] {
+export function listAdminLogs(
+  store: Store,
+  opts: { itemId?: number; person?: string; onlyOpenLoans?: boolean; action?: AdminLogAction; category?: string; batchId?: string; limit?: number } = {},
+): AdminLog[] {
   const where: string[] = [];
   const params: SqlValue[] = [];
   if (opts.itemId) {
@@ -344,8 +484,22 @@ export function listAdminLogs(store: Store, opts: { itemId?: number; person?: st
   if (opts.onlyOpenLoans) {
     where.push("l.action = 'checkout' AND i.mode = 'reusable' AND l.returned_qty < l.qty");
   }
-  const sql = `SELECT l.*, i.name AS item_name, i.code AS item_code, i.unit AS item_unit, i.mode AS item_mode
-    FROM admin_logs l JOIN admin_items i ON i.id = l.item_id
+  if (opts.action) {
+    where.push('l.action = ?');
+    params.push(opts.action);
+  }
+  if (opts.category) {
+    where.push('i.category = ?');
+    params.push(opts.category);
+  }
+  if (opts.batchId) {
+    where.push('l.batch_id = ?');
+    params.push(opts.batchId);
+  }
+  const sql = `SELECT l.*, i.name AS item_name, i.code AS item_code, i.category AS item_category, i.unit AS item_unit, i.mode AS item_mode, f.name AS live_fname
+    FROM admin_logs l
+    JOIN admin_items i ON i.id = l.item_id
+    LEFT JOIN files f ON f.id = l.file_id
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY l.created_at DESC, l.id DESC LIMIT ?`;
   params.push(Math.max(1, Math.min(500, opts.limit ?? 200)));
@@ -361,6 +515,7 @@ export function listAdminLogs(store: Store, opts: { itemId?: number; person?: st
       itemId: Number(r.item_id),
       itemName: String(r.item_name ?? ''),
       itemCode: String(r.item_code ?? ''),
+      itemCategory: String(r.item_category ?? ''),
       itemUnit: String(r.item_unit || '件'),
       itemMode,
       action,
@@ -373,35 +528,60 @@ export function listAdminLogs(store: Store, opts: { itemId?: number; person?: st
       returnedAt: r.returned_at === null || r.returned_at === undefined ? null : Number(r.returned_at),
       remainingQty,
       note: String(r.note ?? ''),
+      fileId: r.file_id === null || r.file_id === undefined ? null : Number(r.file_id),
+      fileName: String(r.live_fname ?? r.file_name ?? ''),
+      batchId: String(r.batch_id ?? ''),
+      counterparty: String(r.counterparty ?? ''),
+      trackingNo: String(r.tracking_no ?? ''),
+      sealMeta: parseSealMeta(r.seal_meta),
       createdAt: Number(r.created_at ?? 0),
     };
   });
 }
 
-export function checkoutAdminItem(store: Store, input: CheckoutInput): { item: AdminItem; log: AdminLog } {
+function checkoutOneInTx(store: Store, input: CheckoutInput, now: number, batchId: string): number {
   const person = clean(input.person, 60);
   if (!person) throw new Error('请填写领用人姓名');
   const qty = Math.floor(Number(input.qty));
   if (!Number.isFinite(qty) || qty <= 0) throw new Error('领用数量必须大于 0');
   const item = store.get<Row>('SELECT * FROM admin_items WHERE id = ?', [input.itemId]);
   if (!item) throw new Error('物料不存在');
-  if (item.status === 'retired') throw new Error('该物料已标记报废，无法领用');
+  if (item.status === 'retired') throw new Error(`「${String(item.name)}」已标记报废，无法领用`);
   const avail = Number(item.available_qty ?? 0);
   const unit = String(item.unit || '件');
-  if (qty > avail) throw new Error(`当前在库仅剩 ${avail}${unit}，不足以领用 ${qty}${unit}`);
+  if (qty > avail) throw new Error(`「${String(item.name)}」当前在库仅剩 ${avail}${unit}，不足以领用 ${qty}${unit}`);
   const dueDate = normalizeDateField(input.dueDate, '预计归还日期');
-  const now = Date.now();
+  const { fileId, fileName } = resolveFileName(store, input.fileId);
   const nextAvail = avail - qty;
-  const nextCustodian = String(item.custodian ?? '').trim() || person;
+  // Never overwrite admin_items.custodian on temporary checkout: temporary borrowers are tracked on admin_logs.
+  store.db.run('UPDATE admin_items SET available_qty = ?, updated_at = ? WHERE id = ?', [nextAvail, now, input.itemId]);
+  store.db.run(
+    `INSERT INTO admin_logs (item_id, action, qty, person, department, purpose, due_date, returned_qty, note, file_id, file_name, batch_id, counterparty, tracking_no, created_at)
+     VALUES (?, 'checkout', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      input.itemId,
+      qty,
+      person,
+      clean(input.department, 60),
+      clean(input.purpose, 160),
+      dueDate,
+      clean(input.note, 300),
+      fileId,
+      fileName,
+      clean(batchId, 60),
+      clean(input.counterparty, 120),
+      clean(input.trackingNo, 80),
+      now,
+    ],
+  );
+  return store.lastId();
+}
+
+export function checkoutAdminItem(store: Store, input: CheckoutInput): { item: AdminItem; log: AdminLog } {
+  const now = Date.now();
   let logId = 0;
   store.transaction(() => {
-    store.db.run('UPDATE admin_items SET available_qty = ?, custodian = ?, updated_at = ? WHERE id = ?', [nextAvail, nextCustodian, now, input.itemId]);
-    store.db.run(
-      `INSERT INTO admin_logs (item_id, action, qty, person, department, purpose, due_date, returned_qty, note, created_at)
-       VALUES (?, 'checkout', ?, ?, ?, ?, ?, 0, ?, ?)`,
-      [input.itemId, qty, person, clean(input.department, 60), clean(input.purpose, 160), dueDate, clean(input.note, 300), now],
-    );
-    logId = store.lastId();
+    logId = checkoutOneInTx(store, input, now, clean(input.batchId, 60));
   });
   store.touch();
   return {
@@ -410,7 +590,7 @@ export function checkoutAdminItem(store: Store, input: CheckoutInput): { item: A
   };
 }
 
-export function returnAdminLoan(store: Store, logId: number, qtyInput?: number, note = ''): { item: AdminItem; log: AdminLog } {
+function returnOneInTx(store: Store, logId: number, qtyInput: number | undefined, note: string, fileIdInput: number | null | undefined, now: number): { itemId: number } {
   const row = store.get<Row>(
     'SELECT l.*, i.mode, i.total_qty, i.available_qty, i.unit FROM admin_logs l JOIN admin_items i ON i.id = l.item_id WHERE l.id = ?',
     [logId],
@@ -421,19 +601,39 @@ export function returnAdminLoan(store: Store, logId: number, qtyInput?: number, 
   if (remain <= 0) throw new Error('这条借出记录已经全部归还');
   const qty = qtyInput === undefined ? remain : Math.floor(Number(qtyInput));
   if (!Number.isFinite(qty) || qty <= 0 || qty > remain) throw new Error(`归还数量应在 1~${remain} 之间`);
-  const now = Date.now();
   const nextReturned = Number(row.returned_qty) + qty;
   const fullyReturned = nextReturned >= Number(row.qty);
   const nextAvail = Math.min(Number(row.total_qty), Number(row.available_qty) + qty);
   const itemId = Number(row.item_id);
+  const { fileId, fileName } = resolveFileName(store, fileIdInput);
+  store.db.run('UPDATE admin_logs SET returned_qty = ?, returned_at = ? WHERE id = ?', [nextReturned, fullyReturned ? now : null, logId]);
+  store.db.run('UPDATE admin_items SET available_qty = ?, updated_at = ? WHERE id = ?', [nextAvail, now, itemId]);
+  store.db.run(
+    `INSERT INTO admin_logs (item_id, action, qty, person, department, purpose, due_date, returned_qty, note, file_id, file_name, batch_id, counterparty, created_at)
+     VALUES (?, 'return', ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      itemId,
+      qty,
+      String(row.person ?? ''),
+      String(row.department ?? ''),
+      `归还：${String(row.purpose || '借用归还')}`,
+      qty,
+      clean(note, 300),
+      fileId,
+      fileName,
+      String(row.batch_id ?? ''),
+      String(row.counterparty ?? ''),
+      now,
+    ],
+  );
+  return { itemId };
+}
+
+export function returnAdminLoan(store: Store, logId: number, qtyInput?: number, note = '', opts: { fileId?: number | null } = {}): { item: AdminItem; log: AdminLog } {
+  const now = Date.now();
+  let itemId = 0;
   store.transaction(() => {
-    store.db.run('UPDATE admin_logs SET returned_qty = ?, returned_at = ? WHERE id = ?', [nextReturned, fullyReturned ? now : null, logId]);
-    store.db.run('UPDATE admin_items SET available_qty = ?, updated_at = ? WHERE id = ?', [nextAvail, now, itemId]);
-    store.db.run(
-      `INSERT INTO admin_logs (item_id, action, qty, person, department, purpose, due_date, returned_qty, note, created_at)
-       VALUES (?, 'return', ?, ?, ?, ?, '', ?, ?, ?)`,
-      [itemId, qty, String(row.person ?? ''), String(row.department ?? ''), `归还：${String(row.purpose || '借用归还')}`, qty, clean(note, 300), now],
-    );
+    itemId = returnOneInTx(store, logId, qtyInput, note, opts.fileId, now).itemId;
   });
   store.touch();
   return {
@@ -442,22 +642,267 @@ export function returnAdminLoan(store: Store, logId: number, qtyInput?: number, 
   };
 }
 
-export function restockAdminItem(store: Store, itemId: number, qtyInput: number, person = '', note = ''): AdminItem {
+export function restockAdminItem(
+  store: Store,
+  itemId: number,
+  qtyInput: number,
+  person = '',
+  note = '',
+  opts: { fileId?: number | null; supplier?: string; unitPrice?: string } = {},
+): AdminItem {
   const qty = Math.floor(Number(qtyInput));
   if (!Number.isFinite(qty) || qty <= 0) throw new Error('入库补货数量必须大于 0');
-  const row = store.get<Row>('SELECT total_qty, available_qty FROM admin_items WHERE id = ?', [itemId]);
+  const row = store.get<Row>('SELECT total_qty, available_qty, supplier, unit_price FROM admin_items WHERE id = ?', [itemId]);
   if (!row) throw new Error('物料不存在');
   const now = Date.now();
+  const { fileId, fileName } = resolveFileName(store, opts.fileId);
+  const nextSupplier = opts.supplier !== undefined && opts.supplier.trim() ? clean(opts.supplier, 120) : String(row.supplier ?? '');
+  const nextPrice = opts.unitPrice !== undefined && opts.unitPrice.trim() ? clean(opts.unitPrice, 80) : String(row.unit_price ?? '');
   store.transaction(() => {
-    store.db.run('UPDATE admin_items SET total_qty = total_qty + ?, available_qty = available_qty + ?, updated_at = ? WHERE id = ?', [qty, qty, now, itemId]);
     store.db.run(
-      `INSERT INTO admin_logs (item_id, action, qty, person, department, purpose, due_date, returned_qty, note, created_at)
-       VALUES (?, 'restock', ?, ?, '', '补货入库', '', 0, ?, ?)`,
-      [itemId, qty, clean(person, 60) || '行政入库', clean(note, 300), now],
+      'UPDATE admin_items SET total_qty = total_qty + ?, available_qty = available_qty + ?, supplier = ?, unit_price = ?, updated_at = ? WHERE id = ?',
+      [qty, qty, nextSupplier, nextPrice, now, itemId],
+    );
+    store.db.run(
+      `INSERT INTO admin_logs (item_id, action, qty, person, department, purpose, due_date, returned_qty, note, file_id, file_name, counterparty, created_at)
+       VALUES (?, 'restock', ?, ?, '', '补货入库', '', 0, ?, ?, ?, ?, ?)`,
+      [itemId, qty, clean(person, 60) || '行政入库', clean(note, 300), fileId, fileName, clean(opts.supplier, 120), now],
     );
   });
   store.touch();
   return listAdminItems(store).find((x) => x.id === itemId)!;
+}
+
+export function adjustAdminItem(store: Store, input: AdjustAdminItemInput): { item: AdminItem; log: AdminLog } {
+  const item = store.get<Row>('SELECT * FROM admin_items WHERE id = ?', [input.itemId]);
+  if (!item) throw new Error('物料不存在');
+  const oldTotal = Math.max(0, Number(item.total_qty ?? 0));
+  const oldAvail = Math.max(0, Number(item.available_qty ?? 0));
+  const unit = String(item.unit || '件');
+  const person = clean(input.person, 60) || '行政盘点';
+  const now = Date.now();
+  const { fileId, fileName } = resolveFileName(store, input.fileId);
+  let logId = 0;
+
+  store.transaction(() => {
+    let nextTotal = oldTotal;
+    let nextAvail = oldAvail;
+    let loggedQty = 0;
+    let purpose = clean(input.purpose, 160);
+
+    if (input.mode === 'loss') {
+      const qty = Math.floor(Number(input.deltaQty ?? 0));
+      if (!Number.isFinite(qty) || qty <= 0) throw new Error('报损 / 核销数量必须大于 0');
+      if (qty > oldAvail) throw new Error(`当前在库仅剩 ${oldAvail}${unit}，不能核销 ${qty}${unit}`);
+      nextTotal = oldTotal - qty;
+      nextAvail = oldAvail - qty;
+      loggedQty = qty;
+      if (!purpose) purpose = '在库盘亏 / 报损核销';
+    } else if (input.mode === 'writeoff_loan') {
+      if (!input.closeLoanId) throw new Error('请选择要核销的借出记录');
+      const loan = store.get<Row>(
+        "SELECT * FROM admin_logs WHERE id = ? AND item_id = ? AND action = 'checkout'",
+        [input.closeLoanId, input.itemId],
+      );
+      if (!loan) throw new Error('找不到对应的借出记录');
+      const remain = Math.max(0, Number(loan.qty) - Number(loan.returned_qty));
+      if (remain <= 0) throw new Error('这条借出记录已经全部归还或核销');
+      const qty = input.deltaQty === undefined ? remain : Math.floor(Number(input.deltaQty));
+      if (!Number.isFinite(qty) || qty <= 0 || qty > remain) throw new Error(`核销数量应在 1~${remain} 之间`);
+      if (oldTotal < qty) throw new Error(`资产总数小于要核销的数量 ${qty}`);
+      const nextReturned = Number(loan.returned_qty) + qty;
+      const fullyClosed = nextReturned >= Number(loan.qty);
+      store.db.run('UPDATE admin_logs SET returned_qty = ?, returned_at = ? WHERE id = ?', [nextReturned, fullyClosed ? now : null, input.closeLoanId]);
+      nextTotal = oldTotal - qty;
+      nextAvail = Math.min(nextTotal, oldAvail);
+      loggedQty = qty;
+      if (!purpose) purpose = `外借转赠 / 报损平账（原借用人：${String(loan.person ?? '')}）`;
+    } else {
+      const targetTotal = Math.floor(Number(input.newTotalQty ?? oldTotal));
+      if (!Number.isFinite(targetTotal) || targetTotal < 0) throw new Error('实盘总数不能为负数');
+      const loaned = item.mode === 'reusable'
+        ? Number(store.get<Row>("SELECT COALESCE(SUM(qty - returned_qty), 0) AS n FROM admin_logs WHERE item_id = ? AND action = 'checkout' AND returned_qty < qty", [input.itemId])?.n ?? 0)
+        : 0;
+      if (targetTotal < loaned) throw new Error(`当前仍有 ${loaned}${unit}在外借中，实盘总数不能低于 ${loaned}`);
+      nextTotal = targetTotal;
+      if (input.newAvailableQty !== undefined) {
+        const av = Math.floor(Number(input.newAvailableQty));
+        if (!Number.isFinite(av) || av < 0 || av > nextTotal) throw new Error(`在库可用数应在 0~${nextTotal} 之间`);
+        nextAvail = av;
+      } else {
+        nextAvail = item.mode === 'reusable' ? nextTotal - loaned : Math.max(0, Math.min(nextTotal, oldAvail + (nextTotal - oldTotal)));
+      }
+      loggedQty = Math.abs(nextTotal - oldTotal) || Math.abs(nextAvail - oldAvail);
+      if (!purpose) {
+        if (nextTotal === oldTotal && nextAvail === oldAvail) purpose = '抽盘核对一致';
+        else purpose = `盘点平账（总数 ${oldTotal} → ${nextTotal}${unit}，在库 ${oldAvail} → ${nextAvail}${unit}）`;
+      }
+    }
+
+    store.db.run('UPDATE admin_items SET total_qty = ?, available_qty = ?, updated_at = ? WHERE id = ?', [nextTotal, nextAvail, now, input.itemId]);
+    store.db.run(
+      `INSERT INTO admin_logs (item_id, action, qty, person, department, purpose, due_date, returned_qty, note, file_id, file_name, created_at)
+       VALUES (?, 'adjust', ?, ?, '', ?, '', 0, ?, ?, ?, ?)`,
+      [input.itemId, loggedQty, person, purpose, clean(input.note, 300), fileId, fileName, now],
+    );
+    logId = store.lastId();
+  });
+
+  store.touch();
+  return {
+    item: listAdminItems(store).find((x) => x.id === input.itemId)!,
+    log: listAdminLogs(store, { itemId: input.itemId, limit: 50 }).find((x) => x.id === logId)!,
+  };
+}
+
+export function verifyAdminSealPin(store: Store, itemId: number, sealPin?: string): void {
+  const item = store.get<Row>('SELECT seal_pin_hash FROM admin_items WHERE id = ?', [itemId]);
+  if (!item) throw new Error('印章不存在');
+  if (!verifySealPin(String(item.seal_pin_hash ?? ''), sealPin)) {
+    throw new Error('印章用印口令不正确');
+  }
+}
+
+export function recordSealUsage(store: Store, input: RecordSealInput): { item: AdminItem; log: AdminLog } {
+  const person = clean(input.person, 60);
+  if (!person) throw new Error('请填写用印申请人');
+  const purpose = clean(input.purpose, 160);
+  if (!purpose) throw new Error('请填写用印事由');
+  const item = store.get<Row>('SELECT * FROM admin_items WHERE id = ?', [input.itemId]);
+  if (!item) throw new Error('印章不存在');
+  if (item.status === 'retired') throw new Error('该印章已标记停用/报废，无法用印');
+  if (!verifySealPin(String(item.seal_pin_hash ?? ''), input.sealPin)) {
+    throw new Error('印章用印口令不正确');
+  }
+
+  const copies = Math.max(1, Math.floor(Number(input.copies ?? 1)) || 1);
+  const mode: SealMode = input.mode === 'digital' ? 'digital' : 'cabinet';
+  const sealMeta: SealMeta = {
+    mode,
+    approver: clean(input.approver, 60) || undefined,
+    copies,
+    crossPage: !!input.crossPage,
+    pages: input.pages?.filter((n) => Number.isInteger(n) && n > 0),
+    sourceFileId: input.sourceFileId ?? undefined,
+    sourceFileName: input.sourceFileName ? clean(input.sourceFileName, 160) : undefined,
+  };
+  const { fileId, fileName } = resolveFileName(store, input.fileId);
+  const now = Date.now();
+  let logId = 0;
+
+  store.transaction(() => {
+    // Seal usage does NOT decrement available_qty so the physical seal stays in cabinet until checked out.
+    store.db.run(
+      `INSERT INTO admin_logs (item_id, action, qty, person, department, purpose, due_date, returned_qty, note, file_id, file_name, counterparty, seal_meta, created_at)
+       VALUES (?, 'seal', ?, ?, ?, ?, '', 0, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.itemId,
+        copies,
+        person,
+        clean(input.department, 60),
+        purpose,
+        clean(input.note, 300),
+        fileId,
+        fileName,
+        clean(input.counterparty, 120),
+        JSON.stringify(sealMeta),
+        now,
+      ],
+    );
+    logId = store.lastId();
+    store.db.run('UPDATE admin_items SET updated_at = ? WHERE id = ?', [now, input.itemId]);
+  });
+
+  store.touch();
+  return {
+    item: listAdminItems(store).find((x) => x.id === input.itemId)!,
+    log: listAdminLogs(store, { itemId: input.itemId, limit: 50 }).find((x) => x.id === logId)!,
+  };
+}
+
+export function batchCheckoutAdminItems(store: Store, input: BatchCheckoutInput): { batchId: string; logs: AdminLog[] } {
+  const picks = (input.items ?? []).filter((x) => Number(x.itemId) > 0 && Math.floor(Number(x.qty)) > 0);
+  if (!picks.length) throw new Error('请至少选择一件物料并填写领用数量');
+  const person = clean(input.person, 60);
+  if (!person) throw new Error('请填写领用人姓名');
+  const now = Date.now();
+  const batchId = `B-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const logIds: number[] = [];
+
+  store.transaction(() => {
+    for (const p of picks) {
+      logIds.push(
+        checkoutOneInTx(
+          store,
+          {
+            itemId: p.itemId,
+            qty: p.qty,
+            person,
+            department: input.department,
+            purpose: input.purpose,
+            dueDate: input.dueDate,
+            counterparty: input.counterparty,
+            trackingNo: input.trackingNo,
+            fileId: input.fileId,
+            note: input.note,
+          },
+          now,
+          batchId,
+        ),
+      );
+    }
+  });
+  store.touch();
+  const idSet = new Set(logIds);
+  return {
+    batchId,
+    logs: listAdminLogs(store, { batchId, limit: 200 }).filter((l) => idSet.has(l.id)),
+  };
+}
+
+export function batchReturnAdminLoans(store: Store, input: BatchReturnInput): { returnedCount: number } {
+  const picks = (input.items ?? []).filter((x) => Number(x.logId) > 0);
+  if (!picks.length) throw new Error('没有需要归还的借出记录');
+  const now = Date.now();
+  store.transaction(() => {
+    for (const p of picks) {
+      returnOneInTx(store, p.logId, p.qty, input.note ?? '', input.fileId, now);
+    }
+  });
+  store.touch();
+  return { returnedCount: picks.length };
+}
+
+export function exportSealLedgerMarkdown(store: Store, opts: { itemId?: number } = {}): string {
+  const all = listAdminLogs(store, { itemId: opts.itemId, limit: 500 }).filter(
+    (l) => l.action === 'seal' || l.itemCategory === '证件印章',
+  );
+  const fmt = (ms: number) => {
+    const d = new Date(ms);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+  const lines = [
+    `# 公章与证照用印 / 外带审计台账`,
+    `导出时间：${ymd()} · 共 ${all.length} 条记录`,
+    '',
+    '| 时间 | 印章 / 证照 | 方式 | 申请人 | 对方单位 | 事由 / 批准人 | 份数 / 骑缝 | 关联留档文件 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+  ];
+  for (const l of all) {
+    const modeLabel = formatAdminLogAction(l.action, l.itemMode, l.sealMeta?.mode);
+    const approverPart = l.sealMeta?.approver ? `${l.purpose || '—'}（批准：${l.sealMeta.approver}）` : l.purpose || '—';
+    const copyPart =
+      l.action === 'seal'
+        ? `${l.sealMeta?.copies ?? l.qty} 份${l.sealMeta?.crossPage ? ' · 含骑缝' : ''}`
+        : `${l.qty}${l.itemUnit}${l.dueDate ? ` · 应还 ${l.dueDate}` : ''}`;
+    const cell = (v: string) => (v || '—').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+    lines.push(
+      `| ${fmt(l.createdAt)} | ${cell(l.itemName)} | ${modeLabel} | ${cell(l.person)} | ${cell(l.counterparty)} | ${cell(approverPart)} | ${copyPart} | ${cell(l.fileName)} |`,
+    );
+  }
+  if (!all.length) lines.push('| — | 暂无记录 | — | — | — | — | — | — |');
+  return lines.join('\n');
 }
 
 // ------------------------------------------------------------------ Work Phones & Nested Social Accounts
@@ -692,12 +1137,16 @@ export function adminSummary(store: Store): AdminSummary {
   );
   const phoneCount = Number(store.get<Row>("SELECT COUNT(*) AS n FROM admin_phones WHERE status <> 'canceled'")?.n ?? 0);
   const socialCount = Number(store.get<Row>('SELECT COUNT(*) AS n FROM admin_social_accounts')?.n ?? 0);
+  const sealCount = items.filter((i) => i.category === '证件印章').length;
+  const sealUsageCount = Number(store.get<Row>("SELECT COUNT(*) AS n FROM admin_logs WHERE action = 'seal'")?.n ?? 0);
   return {
     itemCount: items.length,
     lowStockCount: items.filter((i) => i.lowStock).length,
     openLoanCount,
     phoneCount,
     socialCount,
+    sealCount,
+    sealUsageCount,
   };
 }
 

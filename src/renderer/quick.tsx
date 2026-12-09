@@ -203,7 +203,7 @@ function QuickSearchApp() {
                     type="button"
                     className="btn btn-xs"
                     onClick={(e) => { e.stopPropagation(); void activateItem(it, true); }}
-                    title="在素库主窗口中查看详情"
+                    title="在文枢主窗口中查看详情"
                   >
                     定位
                   </button>
@@ -246,7 +246,7 @@ function QuickSearchApp() {
       <div className="v5-quick-foot">
         <span><span className="v5-kbd">↑</span> <span className="v5-kbd">↓</span> 选择</span>
         <span><span className="v5-kbd">Enter</span> 打开文件 / 跳转知识</span>
-        <span><span className="v5-kbd">Shift+Enter</span> 素库中定位</span>
+        <span><span className="v5-kbd">Shift+Enter</span> 文枢中定位</span>
         <span className="spacer" />
         <span className="muted">{shortcutHint} 呼出 · Esc 隐藏</span>
       </div>

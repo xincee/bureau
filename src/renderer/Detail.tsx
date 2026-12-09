@@ -61,9 +61,10 @@ export function FieldInput({ field, value, onSave, compact = false }: { field: F
   }
 }
 
-export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, onClose, onProject, onAddToProject, kb }: {
+export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, onClose, onProject, onAddToProject, onStampFile, kb }: {
   id: number; state: AppState; onChanged: () => void; onSelect: (id: number) => void; dataVersion?: number;
   onClose?: () => void; onProject?: (projectId: number, itemId?: string) => void; onAddToProject?: (e: React.MouseEvent, fileId: number) => void;
+  onStampFile?: (f: FileRow) => void;
   kb?: DetailKb;
 }) {
   const [d, setD] = useState<FileDetail | null>(null);
@@ -116,6 +117,9 @@ export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, onClos
           <button className="btn btn-sm" disabled={offline} onClick={() => attempt(() => api.showInFolder(f.id))}><Icon name="folder" size={14} /> 在资源管理器中显示</button>
           {kb?.aiAnalyze && (
             <button className="btn btn-sm" disabled={offline} onClick={() => kb.aiAnalyze!([f.id])} data-testid="detail-ai-analyze"><Icon name="wand" size={14} /> AI 分析</button>
+          )}
+          {onStampFile && (f.ext.toLowerCase() === 'pdf' || f.kind === 'image') && (
+            <button className="btn btn-sm" disabled={offline} onClick={() => onStampFile(f)} data-testid="detail-stamp-btn"><Icon name="review" size={14} /> 盖章</button>
           )}
           <button className={`btn btn-sm ${f.favorite ? 'btn-on' : ''}`} onClick={() => attempt(async () => { await api.setFavorite([f.id], !f.favorite); await changed(); })} title="收藏"><Icon name="star" size={14} /></button>
         </div>

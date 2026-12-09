@@ -115,7 +115,7 @@ export async function runV04({ electron, require, appDir, runDir, check, shotsDi
     const net = () => app.evaluate(() => globalThis.__net.slice());
 
     // ---- folder with document text
-    await page.getByText('欢迎使用素库').first().waitFor({ timeout: 30000 });
+    await page.getByText(/欢迎使用(文枢|素库)/).first().waitFor({ timeout: 30000 });
     await call('addRoot', dir, 'readonly', 'text');
     const cs = await until(async () => {
       const s = await call('contentStatus');

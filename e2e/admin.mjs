@@ -35,7 +35,7 @@ try {
   });
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1440, height: 900 }).catch(() => undefined);
-  await page.getByText('欢迎使用素库').first().waitFor({ timeout: 30000 });
+  await page.getByText(/欢迎使用(文枢|素库)/).first().waitFor({ timeout: 30000 });
 
   await page.evaluate(async (dir) => {
     await window.suku.call('addRoot', dir, 'readonly', 'off');
@@ -53,8 +53,30 @@ try {
   await page.getByTestId('item-mode-select').selectOption('reusable');
   await page.getByTestId('item-total-input').fill('1');
   await page.getByTestId('item-unit-input').fill('台');
+  await page.getByTestId('item-supplier-input').fill('Apple授权渠道');
+  await page.getByTestId('item-price-input').fill('¥4200/台');
   await page.getByTestId('admin-item-save').click();
-  await page.getByTestId('admin-item-row').filter({ hasText: 'iPhone 15 拍摄机 #2' }).waitFor({ timeout: 5000 });
+  const phoneHwRow = page.getByTestId('admin-item-row').filter({ hasText: 'iPhone 15 拍摄机 #2' });
+  await phoneHwRow.waitFor({ timeout: 5000 });
+  check('物料台账：展示供应商与参考单价字段', (await phoneHwRow.innerText()).includes('Apple授权渠道'));
+
+  // Register a brochure for stock adjust & batch checkout verification
+  await page.getByTestId('admin-item-new').click();
+  await page.getByTestId('item-name-input').fill('展会折页样本');
+  await page.getByTestId('item-cat-select').selectOption('宣传物料');
+  await page.getByTestId('item-mode-select').selectOption('consumable');
+  await page.getByTestId('item-total-input').fill('50');
+  await page.getByTestId('admin-item-save').click();
+  await page.getByTestId('admin-item-row').filter({ hasText: '展会折页样本' }).waitFor({ timeout: 5000 });
+
+  // Stock loss adjust on consumable brochure (50 -> 45)
+  await page.getByTestId('admin-item-row').filter({ hasText: '展会折页样本' }).getByTestId('admin-item-adjust').click();
+  await page.getByTestId('adjust-mode-select').selectOption('loss');
+  await page.getByTestId('adjust-delta-input').fill('5');
+  await page.getByTestId('adjust-purpose-input').fill('雨天受潮核销');
+  await page.getByTestId('adjust-submit').click();
+  await page.waitForFunction(() => document.body.innerText.includes('45 / 45') && document.body.innerText.includes('盘点核销'));
+  check('盘点核销：在库报损平账并记入盘点核销流水', true);
 
   // Checkout the phone hardware with dueDate
   await page.getByTestId('admin-item-row').filter({ hasText: 'iPhone 15 拍摄机 #2' }).getByTestId('admin-item-checkout').click();
@@ -111,23 +133,43 @@ try {
   for (const [themeId, label] of THEMES) {
     await setThemeAttr(page, themeId);
     await page.waitForTimeout(180);
-    await page.screenshot({ path: path.join(shotsDir, `admin-v0.4.5-${label}.png`) });
+    await page.screenshot({ path: path.join(shotsDir, `admin-v0.4.6-${label}.png`) });
   }
   await setThemeAttr(page, 'standard');
   await page.evaluate(() => document.querySelector('.toasts')?.style.removeProperty('visibility'));
 
-  // 3. Handover checklist tab
+  // 3. Handover checklist tab (including 4th panel custodian items check)
+  await page.evaluate(async () => {
+    await window.suku.call('adminSaveItem', { name: '财务保险柜备用章', category: '证件印章', custodian: '张运营' });
+  });
   await page.getByTestId('admin-tab-handover').click();
   await page.getByTestId('admin-handover-chip').filter({ hasText: '张运营' }).click();
+  await page.getByTestId('admin-handover-custodians').getByText('财务保险柜备用章').waitFor({ timeout: 5000 });
+  const custText = await page.getByTestId('admin-handover-custodians').innerText();
   const mdText = await page.getByTestId('admin-handover-preview').innerText();
-  check('按人交接清单：自动聚合未还硬件 + 保管手机号 + 名下全部社媒号', mdText.includes('iPhone 15 拍摄机 #2') && mdText.includes('138-0013-8801') && mdText.includes('@ksrock_offroad') && mdText.includes('@ksrock.global'));
+  check('按人交接清单：自动聚合未还硬件 + 保管手机号 + 名下全部社媒号 + 默认保管资产面板',
+    custText.includes('财务保险柜备用章') && mdText.includes('iPhone 15 拍摄机 #2') && mdText.includes('138-0013-8801') && mdText.includes('@ksrock_offroad') && mdText.includes('@ksrock.global'),
+  );
 
-  // 4. Return loan and verify stock restores
+  // 4. Return loan and verify stock restores, then run batch checkout + batch return
   await page.getByTestId('admin-tab-items').click();
   await page.getByTestId('admin-loan-return').first().click();
   await page.getByTestId('return-submit').click();
   await page.waitForFunction(() => document.querySelector('[data-testid="admin-kpi-alerts"]')?.textContent?.includes('0 笔借出'));
   check('物料归还闭环：一键归还后库存恢复、待还借用清零', true);
+
+  // Batch checkout 2 items then batch return
+  await page.getByTestId('admin-batch-checkout').click();
+  await page.getByTestId('batch-checkout-person').fill('外拍阿李');
+  await page.getByTestId('batch-checkout-purpose').fill('广交会布展');
+  await page.getByTestId('batch-pick-row').filter({ hasText: 'iPhone 15 拍摄机 #2' }).locator('input[type="checkbox"]').check();
+  await page.getByTestId('batch-pick-row').filter({ hasText: '展会折页样本' }).locator('input[type="checkbox"]').check();
+  await page.getByTestId('batch-checkout-submit').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="admin-kpi-alerts"]')?.textContent?.includes('1 笔借出'));
+  await page.getByTestId('admin-batch-return').first().click();
+  await page.locator('.modal-foot .btn-primary').last().click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="admin-kpi-alerts"]')?.textContent?.includes('0 笔借出'));
+  check('展会批量打包借出 & 整批核对归还闭环通过', true);
 } finally {
   if (app) await app.close().catch(() => undefined);
 }

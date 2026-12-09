@@ -1,8 +1,8 @@
 {
   "name": "suku",
-  "productName": "素库",
-  "version": "0.4.5",
-  "description": "素库 - 工厂素材与文件管理（Windows 桌面版）",
+  "productName": "文枢",
+  "version": "0.4.6",
+  "description": "文枢 · Bureau — 本地优先的文件资产管家、知识库、AI 双色语义看板与公章行政工作台",
   "author": "Suku",
   "license": "UNLICENSED",
   "private": true,
@@ -30,6 +30,7 @@
     "fflate": "^0.8.3",
     "hash-wasm": "^4.13.0",
     "kdbxweb": "^2.1.1",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "playwright-core": "^1.65.2",
     "react": "^19.3.1",
@@ -41,8 +42,8 @@
   },
   "build": {
     "appId": "com.suku.desktop",
-    "productName": "素库",
-    "copyright": "素库",
+    "productName": "文枢",
+    "copyright": "文枢 · Bureau",
     "directories": {
       "output": "out",
       "buildResources": "build"

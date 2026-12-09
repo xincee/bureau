@@ -72,7 +72,7 @@ const waitText = (t, timeout = 30000) => page.getByText(t, { exact: false }).fir
 // SUKU_E2E_THEME=hazard-dark|hazard-light runs the whole flow with that theme on (the theme checks themselves are then skipped).
 const e2eTheme = process.env.SUKU_E2E_THEME;
 try {
-  await waitText('欢迎使用素库');
+  await waitText(/欢迎使用(文枢|素库)/);
   if (e2eTheme) {
     await page.evaluate((t) => window.suku.call('saveConfig', { theme: t }), e2eTheme);
     await setThemeAttr(page, e2eTheme);
@@ -138,7 +138,7 @@ try {
   await page.getByTestId('batchbar').waitFor();
   check('Ctrl+A 全选', (await page.locator('.card.selected').count()) > 5);
   await page.keyboard.press('Delete');
-  await waitText('素库不会删除文件', 5000).then(() => check('Delete 键不做任何删除，只提示', true)).catch(() => check('Delete 键提示', false));
+  await waitText(/不会删除文件/, 5000).then(() => check('Delete 键不做任何删除，只提示', true)).catch(() => check('Delete 键提示', false));
   await page.keyboard.press('Escape');
   await page.locator('.card').first().click();
   await page.locator('.card').nth(1).click({ modifiers: ['Control'] });

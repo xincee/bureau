@@ -20,10 +20,21 @@ const MIME: Record<string, string> = {
   mjs: 'text/javascript; charset=utf-8', gz: 'application/octet-stream', bcmap: 'application/octet-stream', pfb: 'application/octet-stream', txt: 'text/plain; charset=utf-8',
 };
 
-// Portable mode: a "素库数据" folder next to 素库.exe keeps all data beside the program.
+// Portable mode: check "文枢数据" (or legacy "素库数据") beside the exe; otherwise preserve legacy "%APPDATA%\素库" DB when present.
 const exeDir = path.dirname(app.getPath('exe'));
-const portableDir = path.join(exeDir, '素库数据');
-if (app.isPackaged && fs.existsSync(portableDir)) app.setPath('userData', portableDir);
+const portableDir = path.join(exeDir, '文枢数据');
+const legacyPortableDir = path.join(exeDir, '素库数据');
+if (app.isPackaged && fs.existsSync(portableDir)) {
+  app.setPath('userData', portableDir);
+} else if (app.isPackaged && fs.existsSync(legacyPortableDir)) {
+  app.setPath('userData', legacyPortableDir);
+} else if (!process.env.SUKU_DATA_DIR) {
+  const curDb = path.join(app.getPath('userData'), 'suku.db');
+  const legacyAppDataDir = path.join(app.getPath('appData'), '素库');
+  if (!fs.existsSync(curDb) && fs.existsSync(path.join(legacyAppDataDir, 'suku.db'))) {
+    app.setPath('userData', legacyAppDataDir);
+  }
+}
 if (process.env.SUKU_DATA_DIR) app.setPath('userData', process.env.SUKU_DATA_DIR);
 
 // Chinese UI everywhere (date pickers, context menus) regardless of the system locale.
@@ -165,7 +176,7 @@ function ensureOcr() {
     show: false,
     width: 480,
     height: 320,
-    title: '素库 文字识别',
+    title: '文枢 · 文字识别',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false },
   });
   const w = ocrWin;
@@ -191,7 +202,7 @@ function ensureOcr() {
 function ensureNotifyShortcut() {
   if (process.platform !== 'win32' || !app.isPackaged) return;
   try {
-    const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', '素库.lnk');
+    const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', '文枢.lnk');
     let ok = false;
     if (fs.existsSync(lnk)) {
       try {
@@ -201,7 +212,7 @@ function ensureNotifyShortcut() {
         ok = false;
       }
     }
-    if (!ok) shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', { target: process.execPath, appUserModelId: APP_ID, description: '素库 素材资料库' });
+    if (!ok) shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', { target: process.execPath, appUserModelId: APP_ID, description: '文枢 · Bureau 本地文件与行政工作台' });
   } catch {
     /* notifications may not show; the in-app reminder centre still works */
   }
@@ -311,7 +322,7 @@ function refreshTray() {
       /* ignore */
     }
   }
-  const tip = total > 0 ? `素库 · 待处理 ${total} 项（收件箱 ${inbox}，到期提醒 ${rem}）` : '素库 · 个人电脑资料管家';
+  const tip = total > 0 ? `文枢 · Bureau · 待处理 ${total} 项（收件箱 ${inbox}，到期提醒 ${rem}）` : '文枢 · Bureau · 本地文件与行政工作台';
   tray.setToolTip(tip);
   const sc = shortcutState.enabled ? `（${shortcutState.shortcut}）` : '';
   tray.setContextMenu(
@@ -325,7 +336,7 @@ function refreshTray() {
       { type: 'separator' },
       { label: '立即扫描文件夹', click: () => void api?.rescan() },
       {
-        label: '退出素库',
+        label: '退出文枢',
         click: () => {
           isQuitting = true;
           app.quit();
@@ -403,9 +414,9 @@ async function handleInboxPaths(pathsList: readonly string[], showToastOrNotify:
       okCount++;
       if (r?.added) addedCount++;
     } catch (e: any) {
-      const msg = `收进素库失败（${path.basename(p)}）：${e?.message ?? e}`;
+      const msg = `收进文枢失败（${path.basename(p)}）：${e?.message ?? e}`;
       if (win && !win.isDestroyed()) win.webContents.send('suku:event', { type: 'error', message: msg });
-      else if (showToastOrNotify && !process.env.SUKU_E2E) notify('素库 · 收进失败', msg);
+      else if (showToastOrNotify && !process.env.SUKU_E2E) notify('文枢 · 收进失败', msg);
     }
   }
   if (okCount > 0) {
@@ -414,7 +425,7 @@ async function handleInboxPaths(pathsList: readonly string[], showToastOrNotify:
       win.webContents.send('suku:event', { type: 'index-changed', added: addedCount });
     }
     if (showToastOrNotify && !process.env.SUKU_E2E) {
-      notify('素库 · 已收进收件箱', `已将 ${okCount} 个文件收进收件箱（原文件位置不变）`);
+      notify('文枢 · 已收进收件箱', `已将 ${okCount} 个文件收进收件箱（原文件位置不变）`);
     }
   }
   return okCount;
@@ -446,7 +457,7 @@ async function createWindow(theme: ThemeId) {
     height: 900,
     minWidth: 1100,
     minHeight: 680,
-    title: '素库',
+    title: '文枢 · Bureau',
     backgroundColor: THEME_WINDOW_BG[theme],
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },

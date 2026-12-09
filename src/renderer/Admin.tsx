@@ -1,15 +1,17 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL,
-  api, fmtDate, today,
-  type AdminItem, type AdminItemInput, type AdminItemMode, type AdminItemStatus, type AdminLog,
-  type AdminPhone, type AdminPhoneInput, type AdminPhoneStatus,
-  type AdminSocialAccount, type AdminSocialAccountInput, type AdminSocialStatus,
-  type AppState, type FileRow, type PersonHandover,
+  ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS,
+  ADMIN_SOCIAL_STATUS_LABEL, api, fmtDate, formatAdminLogAction,
+  type AdminItem, type AdminItemInput, type AdminLog, type AdminPhone, type AdminPhoneInput,
+  type AdminPhoneStatus, type AdminSocialAccountInput, type AppState, type PersonHandover,
 } from './api';
-import { attempt, confirmDialog, Icon, Modal, toast } from './ui';
+import {
+  AdjustModal, BatchCheckoutModal, CabinetSealModal, CheckoutModal, ItemModal,
+  PhoneModal, RestockModal, ReturnModal, SocialAccountModal,
+} from './AdminModals';
+import { attempt, confirmDialog, Icon, toast } from './ui';
 
-type AdminTab = 'phones' | 'items' | 'handover';
+type AdminTab = 'phones' | 'seals' | 'items' | 'handover';
 
 export function AdminView({
   state,
@@ -17,6 +19,7 @@ export function AdminView({
   onSelectFile,
   onOpenSocial,
   onOpenVault,
+  onOpenSealStudio,
   onChanged,
 }: {
   state: AppState;
@@ -24,6 +27,7 @@ export function AdminView({
   onSelectFile: (id: number) => void;
   onOpenSocial: () => void;
   onOpenVault: () => void;
+  onOpenSealStudio: (sealId?: number) => void;
   onChanged: () => void;
 }) {
   const [tab, setTab] = useState<AdminTab>('phones');
@@ -36,18 +40,24 @@ export function AdminView({
   const [editPhone, setEditPhone] = useState<AdminPhoneInput | null>(null);
   const [editSocial, setEditSocial] = useState<(AdminSocialAccountInput & { phoneLabel?: string }) | null>(null);
 
-  // Items & checkout/return logs
-  const [items, setItems] = useState<AdminItem[]>([]);
-  const [logs, setLogs] = useState<AdminLog[]>([]);
+  // All items & logs (filtered cleanly in memory for instant switching across 物料 / 公章 / 设备)
+  const [allItems, setAllItems] = useState<AdminItem[]>([]);
+  const [allLogs, setAllLogs] = useState<AdminLog[]>([]);
   const [itemQ, setItemQ] = useState('');
   const [itemCat, setItemCat] = useState('');
   const [itemMode, setItemMode] = useState('');
   const [onlyLow, setOnlyLow] = useState(false);
   const [onlyOpenLoans, setOnlyOpenLoans] = useState(false);
-  const [editItem, setEditItem] = useState<AdminItemInput | null>(null);
+  const [sealQ, setSealQ] = useState('');
+
+  // Modals
+  const [editItem, setEditItem] = useState<(AdminItemInput & { fileName?: string; hasSealPin?: boolean }) | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<AdminItem | null>(null);
   const [restockTarget, setRestockTarget] = useState<AdminItem | null>(null);
   const [returnTarget, setReturnTarget] = useState<AdminLog | null>(null);
+  const [adjustTarget, setAdjustTarget] = useState<AdminItem | null>(null);
+  const [cabinetSealTarget, setCabinetSealTarget] = useState<AdminItem | null>(null);
+  const [batchCheckoutOpen, setBatchCheckoutOpen] = useState(false);
 
   // Handover
   const [people, setPeople] = useState<string[]>([]);
@@ -57,44 +67,98 @@ export function AdminView({
   const loadAll = useCallback(async () => {
     const [pList, iList, lList, ppl] = await Promise.all([
       api.adminListPhones({ q: phoneQ, platform: phonePlatform, status: phoneStatus }),
-      api.adminListItems({ q: itemQ, category: itemCat, mode: itemMode, onlyLow }),
-      api.adminListLogs({ onlyOpenLoans, limit: 200 }),
+      api.adminListItems({}),
+      api.adminListLogs({ limit: 350 }),
       api.adminListPeople(),
     ]);
     setPhones(pList);
-    setItems(iList);
-    setLogs(lList);
+    setAllItems(iList);
+    setAllLogs(lList);
     setPeople(ppl);
     if (!person && ppl.length) setPerson(ppl[0]);
-  }, [phoneQ, phonePlatform, phoneStatus, itemQ, itemCat, itemMode, onlyLow, onlyOpenLoans, person]);
+  }, [phoneQ, phonePlatform, phoneStatus, person]);
 
   useEffect(() => {
     void loadAll();
-  }, [dataVersion, phoneQ, phonePlatform, phoneStatus, itemQ, itemCat, itemMode, onlyLow, onlyOpenLoans]);
+  }, [dataVersion, phoneQ, phonePlatform, phoneStatus]);
 
   useEffect(() => {
     if (tab !== 'handover') return;
-    void api.adminPersonHandover(person).then(setHandover);
-  }, [tab, person, dataVersion, phones, items, logs]);
+    const target = person.trim();
+    if (!target) {
+      setHandover(null);
+      return;
+    }
+    let alive = true;
+    void api.adminPersonHandover(target).then((res) => {
+      if (alive) setHandover(res);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [tab, person, dataVersion, phones, allItems, allLogs]);
 
   const refreshAfterMutation = async () => {
     await loadAll();
     onChanged();
   };
 
-  const deviceOptions = items.filter((i) => i.mode === 'reusable' && i.status !== 'retired');
+  const items = useMemo(() => {
+    let list = allItems;
+    if (itemCat) list = list.filter((x) => x.category === itemCat);
+    if (itemMode) list = list.filter((x) => x.mode === itemMode);
+    if (onlyLow) list = list.filter((x) => x.lowStock);
+    const q = itemQ.trim().toLowerCase();
+    if (q) {
+      list = list.filter((x) =>
+        [x.code, x.name, x.category, x.spec, x.location, x.custodian, x.supplier, x.unitPrice, x.note, ...x.linkedPhones.map((p) => `${p.phoneNumber} ${p.label}`)]
+          .join(' ')
+          .toLowerCase()
+          .includes(q),
+      );
+    }
+    return list;
+  }, [allItems, itemCat, itemMode, onlyLow, itemQ]);
+
+  const logs = useMemo(() => (onlyOpenLoans ? allLogs.filter((l) => l.action === 'checkout' && l.itemMode === 'reusable' && l.remainingQty > 0) : allLogs), [allLogs, onlyOpenLoans]);
+
+  const sealItems = useMemo(() => {
+    const base = allItems.filter((x) => x.category === '证件印章');
+    const q = sealQ.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((x) => [x.code, x.name, x.spec, x.location, x.custodian, x.note].join(' ').toLowerCase().includes(q));
+  }, [allItems, sealQ]);
+
+  const sealLogs = useMemo(() => allLogs.filter((l) => l.action === 'seal' || l.itemCategory === '证件印章'), [allLogs]);
+
+  const deviceOptions = allItems.filter((i) => i.mode === 'reusable' && i.status !== 'retired');
   const allPlatforms = [...new Set([...ADMIN_SOCIAL_PLATFORMS, ...state.platforms, ...phones.flatMap((p) => p.accounts.map((a) => a.platform))])];
+
+  const batchReturnAll = async (batchId: string) => {
+    const openBatchLoans = allLogs.filter((l) => l.batchId === batchId && l.action === 'checkout' && l.remainingQty > 0);
+    if (!openBatchLoans.length) return;
+    const ok = await confirmDialog('整批核对归还', `将归还批号 ${batchId} 下的 ${openBatchLoans.length} 项未还物料全部剩余数量。`);
+    if (!ok) return;
+    await attempt(
+      () => api.adminBatchReturn({ items: openBatchLoans.map((l) => ({ logId: l.id })), note: `整批归还 (${batchId})` }),
+      `已归还批号 ${batchId} 全部物料`,
+    );
+    await refreshAfterMutation();
+  };
 
   return (
     <div className="page v5-admin" data-testid="admin">
-      <div className="row between center">
+      <div className="row between center wrap gap">
         <div>
           <h2>行政台账</h2>
-          <p className="muted">统一登记公司物料资产领用归还，以及每个工作手机号名下绑定的社媒账号矩阵，按人交接一目了然。</p>
+          <p className="muted">统一登记公司公章用印（支持软件内盖章）、物料借还盘点、工作手机号与名下社媒账号，按人交接一目了然。</p>
         </div>
         <div className="seg seg-text">
           <button className={tab === 'phones' ? 'on' : ''} onClick={() => setTab('phones')} data-testid="admin-tab-phones">
-            手机号与社媒矩阵 ({state.admin.phoneCount})
+            手机号与社媒 ({state.admin.phoneCount})
+          </button>
+          <button className={tab === 'seals' ? 'on' : ''} onClick={() => setTab('seals')} data-testid="admin-tab-seals">
+            公章与用印 ({state.admin.sealCount})
           </button>
           <button className={tab === 'items' ? 'on' : ''} onClick={() => setTab('items')} data-testid="admin-tab-items">
             物料登记与领用 ({state.admin.itemCount})
@@ -115,8 +179,8 @@ export function AdminView({
           <b data-testid="admin-kpi-social">{state.admin.socialCount} 个</b>
         </div>
         <div className="v5-stat-card">
-          <span className="muted small">登记物料 / 资产</span>
-          <b data-testid="admin-kpi-items">{state.admin.itemCount} 项</b>
+          <span className="muted small">登记物料 / 印章（用印 {state.admin.sealUsageCount} 次）</span>
+          <b data-testid="admin-kpi-items">{state.admin.itemCount} 项 · {state.admin.sealCount} 枚印章</b>
         </div>
         <div className={`v5-stat-card ${(state.admin.openLoanCount + state.admin.lowStockCount) > 0 ? 'has-warn' : ''}`}>
           <span className="muted small">待归还借用 / 库存预警</span>
@@ -268,10 +332,158 @@ export function AdminView({
             </div>
           )}
         </div>
+      ) : tab === 'seals' ? (
+        <div className="v5-admin-section" data-testid="admin-seals-pane">
+          <div className="v5-admin-toolbar">
+            <input className="input input-sm" value={sealQ} onChange={(e) => setSealQ(e.target.value)} placeholder="搜印章名称、编号、保管人、格口位置…" />
+            <div className="spacer" />
+            <button
+              className="btn btn-sm"
+              onClick={() => attempt(async () => { const md = await api.adminExportSealLedger(); await api.copyText(md); }, '已复制《用印审计台账》Markdown')}
+              data-testid="admin-seal-ledger-copy"
+            >
+              <Icon name="copy" size={14} /> 复制《用印台账》
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => setEditItem({ name: '', category: '证件印章', mode: 'reusable', unit: '枚', totalQty: 1, minStock: 0, status: 'normal', sealMm: 42 })}
+              data-testid="admin-seal-new"
+            >
+              <Icon name="plus" size={14} /> 登记公章 / 证照
+            </button>
+            <button className="btn btn-primary" onClick={() => onOpenSealStudio()} data-testid="admin-seal-studio-btn">
+              <Icon name="review" size={14} /> 软件内盖章
+            </button>
+          </div>
+
+          {!sealItems.length ? (
+            <div className="empty-state">
+              <Icon name="review" size={32} />
+              <h3>还没有登记公章或重要证照</h3>
+              <p>登记公司公章、合同章、财务章或营业执照：上传 PNG 透明章图（或用内置工具从白纸红章自动抠图），就能直接在 PDF 报价单/PI/合同上盖章与加盖骑缝章并留存台账。</p>
+              <button
+                className="btn btn-primary"
+                onClick={() => setEditItem({ name: '', category: '证件印章', mode: 'reusable', unit: '枚', totalQty: 1, minStock: 0, status: 'normal', sealMm: 42 })}
+              >
+                登记第一枚印章
+              </button>
+            </div>
+          ) : (
+            <div className="v5-seal-grid">
+              {sealItems.map((seal) => (
+                <div key={seal.id} className="v5-seal-card" data-testid="admin-seal-card">
+                  <div className="v5-seal-thumb">
+                    {seal.sealImage ? <img src={seal.sealImage} alt={seal.name} /> : <span className="muted small">无章图</span>}
+                  </div>
+                  <div className="grow" style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+                    <div className="row between center wrap gap">
+                      <div className="row gap center wrap">
+                        {seal.code && <span className="pill mono">{seal.code}</span>}
+                        <b>{seal.name}</b>
+                        {seal.hasSealPin && <span className="pill" title="已启用用印口令保护"><Icon name="lock" size={11} /> 口令保护</span>}
+                        {seal.openLoanQty > 0 ? (
+                          <span className="v5-status-pill is-warn">外带未还 ({seal.openLoanQty}{seal.unit})</span>
+                        ) : (
+                          <span className="v5-status-pill st-active">在柜可调用</span>
+                        )}
+                      </div>
+                      <div className="row gap wrap">
+                        <button
+                          className="btn btn-xs btn-primary"
+                          disabled={seal.status === 'retired' || !seal.sealImage}
+                          title={seal.sealImage ? '在 PDF / 图片上视觉盖章' : '请先点「编辑」上传或抠图印章 PNG'}
+                          onClick={() => onOpenSealStudio(seal.id)}
+                          data-testid="seal-apply-btn"
+                        >
+                          软件盖章
+                        </button>
+                        <button className="btn btn-xs" disabled={seal.status === 'retired'} onClick={() => setCabinetSealTarget(seal)} data-testid="seal-cabinet-btn">
+                          在柜用印
+                        </button>
+                        <button className="btn btn-xs" disabled={seal.availableQty <= 0 || seal.status === 'retired'} onClick={() => setCheckoutTarget(seal)} data-testid="seal-checkout-btn">
+                          外带借出
+                        </button>
+                        <button className="btn btn-xs" onClick={() => setEditItem({ ...seal })} data-testid="seal-edit-btn">编辑</button>
+                      </div>
+                    </div>
+                    <div className="v5-item-meta">
+                      <span>尺寸：<b className="mono">{seal.sealMm} mm</b></span>
+                      {seal.custodian && <span>保管人：<b>{seal.custodian}</b></span>}
+                      {seal.location && <span>存放格口：<b>{seal.location}</b></span>}
+                      {seal.fileId && <button className="link small" onClick={() => onSelectFile(seal.fileId!)}>备案件：{seal.fileName}</button>}
+                    </div>
+                    {seal.note && <div className="muted small">{seal.note}</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="v5-admin-logs-panel">
+            <h3>用印与印章外带审计流水</h3>
+            {!sealLogs.length ? (
+              <div className="muted small" style={{ padding: '8px 0' }}>暂无用印或外带记录。</div>
+            ) : (
+              <table className="table v5-admin-log-table" data-testid="admin-seal-log-table">
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>方式</th>
+                    <th>印章 / 证照</th>
+                    <th>申请人</th>
+                    <th>对方单位</th>
+                    <th>事由 / 批准人</th>
+                    <th>份数 / 骑缝</th>
+                    <th>留档扫描件 / 成品</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {sealLogs.map((l) => (
+                    <tr key={l.id} data-testid="admin-seal-log-row">
+                      <td className="mono small muted">{fmtDate(l.createdAt, true)}</td>
+                      <td>
+                        <span className={`v5-status-pill log-${l.action}`}>
+                          {formatAdminLogAction(l.action, l.itemMode, l.sealMeta?.mode)}
+                        </span>
+                      </td>
+                      <td><b>{l.itemName}</b></td>
+                      <td>{l.person}</td>
+                      <td>{l.counterparty || <span className="muted">—</span>}</td>
+                      <td className="small">
+                        {l.purpose || '—'}
+                        {l.sealMeta?.approver && <span className="muted"> · 批：{l.sealMeta.approver}</span>}
+                      </td>
+                      <td className="small">
+                        {l.action === 'seal'
+                          ? `${l.sealMeta?.copies ?? l.qty} 份${l.sealMeta?.crossPage ? ' · 含骑缝' : ''}`
+                          : `${l.qty}${l.itemUnit}${l.remainingQty > 0 ? `（未还 ${l.remainingQty}）` : ''}`}
+                      </td>
+                      <td className="small">
+                        {l.fileId ? (
+                          <button className="link small" onClick={() => onSelectFile(l.fileId!)} data-testid="seal-log-file-link">{l.fileName}</button>
+                        ) : l.fileName ? (
+                          <span className="muted">{l.fileName}（已移出索引）</span>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {l.remainingQty > 0 && (
+                          <button className="btn btn-xs btn-primary" onClick={() => setReturnTarget(l)}>归还</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
       ) : tab === 'items' ? (
         <div className="v5-admin-section" data-testid="admin-items-pane">
           <div className="v5-admin-toolbar">
-            <input className="input input-sm" value={itemQ} onChange={(e) => setItemQ(e.target.value)} placeholder="搜编号、名称、规格、位置、保管人…" data-testid="admin-item-q" />
+            <input className="input input-sm" value={itemQ} onChange={(e) => setItemQ(e.target.value)} placeholder="搜编号、名称、规格、位置、供应商…" data-testid="admin-item-q" />
             <select className="input input-sm" value={itemCat} onChange={(e) => setItemCat(e.target.value)}>
               <option value="">全部分类</option>
               {ADMIN_ITEM_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -286,6 +498,9 @@ export function AdminView({
               仅看库存预警
             </label>
             <div className="spacer" />
+            <button className="btn btn-sm" onClick={() => setBatchCheckoutOpen(true)} data-testid="admin-batch-checkout">
+              <Icon name="layers" size={14} /> 批量打包借出
+            </button>
             <button
               className="btn btn-primary"
               onClick={() => setEditItem({ name: '', category: '工作手机', mode: 'reusable', unit: '台', totalQty: 1, minStock: 0, status: 'normal' })}
@@ -299,7 +514,7 @@ export function AdminView({
             <div className="empty-state">
               <Icon name="box" size={32} />
               <h3>还没有登记物料或设备</h3>
-              <p>可以登记工作手机、拍摄器材、样品展品、宣传折页与办公耗材，记录领用、借出归还和补货流水。</p>
+              <p>可以登记工作手机、拍摄器材、样品展品、宣传折页、印章证照与办公耗材，记录领用、借出归还、盘点核销和补货流水。</p>
               <button className="btn btn-primary" onClick={() => setEditItem({ name: '', category: '工作手机', mode: 'reusable', unit: '台', totalQty: 1, minStock: 0, status: 'normal' })}>
                 登记第一件物料
               </button>
@@ -308,7 +523,7 @@ export function AdminView({
             <div className="v5-item-list">
               {items.map((it) => (
                 <div key={it.id} className={`v5-item-card ${it.lowStock ? 'is-low' : ''}`} data-testid="admin-item-row">
-                  <div className="row between center">
+                  <div className="row between center wrap gap">
                     <div className="row gap center wrap">
                       {it.code && <span className="pill mono">{it.code}</span>}
                       <b>{it.name}</b>
@@ -317,7 +532,7 @@ export function AdminView({
                       {it.status !== 'normal' && <span className={`v5-status-pill st-${it.status}`}>{ADMIN_ITEM_STATUS_LABEL[it.status]}</span>}
                       {it.lowStock && <span className="v5-status-pill is-warn">库存低于预警线 ({it.minStock}{it.unit})</span>}
                     </div>
-                    <div className="row gap">
+                    <div className="row gap wrap">
                       <button
                         className="btn btn-sm btn-primary"
                         disabled={it.availableQty <= 0 || it.status === 'retired'}
@@ -327,6 +542,7 @@ export function AdminView({
                         {it.mode === 'reusable' ? '借出登记' : '领用出库'}
                       </button>
                       <button className="btn btn-sm" onClick={() => setRestockTarget(it)} data-testid="admin-item-restock">补货入库</button>
+                      <button className="btn btn-sm" onClick={() => setAdjustTarget(it)} data-testid="admin-item-adjust">盘点/核销</button>
                       <button className="btn btn-sm" onClick={() => setEditItem({ ...it })}>编辑</button>
                       <button
                         className="btn btn-sm"
@@ -344,7 +560,9 @@ export function AdminView({
                     <span>库存：<b>{it.availableQty}</b> / {it.totalQty} {it.unit}{it.openLoanQty > 0 ? `（借出未还 ${it.openLoanQty}${it.unit}）` : ''}</span>
                     {it.spec && <span>规格：<b>{it.spec}</b></span>}
                     {it.location && <span>存放点：<b>{it.location}</b></span>}
-                    {it.custodian && <span>责任/最近领用人：<b>{it.custodian}</b></span>}
+                    {it.custodian && <span>默认保管人：<b>{it.custodian}</b></span>}
+                    {it.supplier && <span>供应商：<b>{it.supplier}</b></span>}
+                    {it.unitPrice && <span>单价/MOQ：<b>{it.unitPrice}</b></span>}
                     {it.linkedPhones.map((ph) => (
                       <span key={ph.id} className="v5-device-chip" onClick={() => setTab('phones')} style={{ cursor: 'pointer' }}>
                         <Icon name="phone" size={12} /> 绑定手机号：{ph.phoneNumber}{ph.label ? `（${ph.label}）` : ''}
@@ -360,7 +578,7 @@ export function AdminView({
 
           <div className="v5-admin-logs-panel">
             <div className="row between center">
-              <h3>领用 / 借还 / 补货流水</h3>
+              <h3>领用 / 借还 / 盘点 / 用印全流水</h3>
               <label className="checkbox small">
                 <input type="checkbox" checked={onlyOpenLoans} onChange={(e) => setOnlyOpenLoans(e.target.checked)} data-testid="admin-only-open-loans" />
                 仅看待归还借用
@@ -377,8 +595,8 @@ export function AdminView({
                     <th>物料</th>
                     <th>数量</th>
                     <th>经办/领用人</th>
-                    <th>用途 / 部门</th>
-                    <th>状态 / 归还</th>
+                    <th>用途 / 对方 / 快递</th>
+                    <th>状态 / 留档文件</th>
                     <th />
                   </tr>
                 </thead>
@@ -388,29 +606,47 @@ export function AdminView({
                       <td className="mono small muted">{fmtDate(l.createdAt, true)}</td>
                       <td>
                         <span className={`v5-status-pill log-${l.action}`}>
-                          {l.action === 'checkout' ? (l.itemMode === 'reusable' ? '借出' : '领用') : l.action === 'return' ? '归还' : '补货'}
+                          {formatAdminLogAction(l.action, l.itemMode, l.sealMeta?.mode)}
                         </span>
                       </td>
-                      <td><b>{l.itemName}</b>{l.itemCode ? <span className="muted small"> · {l.itemCode}</span> : null}</td>
+                      <td>
+                        <b>{l.itemName}</b>
+                        {l.batchId && <span className="pill mono" style={{ marginLeft: 4 }}>批 {l.batchId.slice(0, 8)}</span>}
+                      </td>
                       <td className="mono">{l.qty} {l.itemUnit}</td>
                       <td>{l.person}</td>
-                      <td className="small muted">{[l.department, l.purpose].filter(Boolean).join(' · ') || '—'}</td>
+                      <td className="small muted">
+                        {[l.department, l.purpose, l.counterparty ? `对象:${l.counterparty}` : '', l.trackingNo ? `快递:${l.trackingNo}` : ''].filter(Boolean).join(' · ') || '—'}
+                      </td>
                       <td className="small">
                         {l.action === 'checkout' && l.itemMode === 'reusable' ? (
                           l.remainingQty > 0 ? (
                             <span className="v5-loan-open">未还 {l.remainingQty}{l.itemUnit}{l.dueDate ? ` · 应还 ${l.dueDate}` : ''}</span>
                           ) : (
-                            <span className="muted">已全部归还</span>
+                            <span className="muted">已全部归还/平账</span>
                           )
                         ) : (
                           <span className="muted">{l.note || '—'}</span>
                         )}
+                        {l.fileId && (
+                          <>
+                            {' · '}
+                            <button className="link small" onClick={() => onSelectFile(l.fileId!)}>{l.fileName}</button>
+                          </>
+                        )}
                       </td>
-                      <td>
+                      <td className="row gap">
                         {l.remainingQty > 0 && (
-                          <button className="btn btn-xs btn-primary" onClick={() => setReturnTarget(l)} data-testid="admin-loan-return">
-                            归还
-                          </button>
+                          <>
+                            <button className="btn btn-xs btn-primary" onClick={() => setReturnTarget(l)} data-testid="admin-loan-return">
+                              归还
+                            </button>
+                            {l.batchId && (
+                              <button className="btn btn-xs" onClick={() => void batchReturnAll(l.batchId)} data-testid="admin-batch-return">
+                                整批还
+                              </button>
+                            )}
+                          </>
                         )}
                       </td>
                     </tr>
@@ -453,9 +689,9 @@ export function AdminView({
             <div className="empty-state">
               <Icon name="clipboard" size={32} />
               <h3>选择一位同事生成交接清单</h3>
-              <p>汇总此人名下未归还的借出物料、保管的工作手机卡以及绑定运营的全部社媒账号。</p>
+              <p>汇总此人名下未归还借出物料、保管的工作手机卡、运营社媒账号以及默认保管印章/资产。</p>
             </div>
-          ) : handover && (
+          ) : handover && handover.person.toLowerCase() === person.trim().toLowerCase() && (
             <div className="v5-handover-grid">
               <div className="v5-result-panel">
                 <div className="row between center">
@@ -510,8 +746,23 @@ export function AdminView({
                 )}
               </div>
 
-              <div className="v5-result-panel">
-                <b>四、Markdown 交接单预览</b>
+              <div className="v5-result-panel" data-testid="admin-handover-custodians">
+                <b>四、作为默认责任人保管的资产 / 印章（{handover.custodianItems.length} 项）</b>
+                {!handover.custodianItems.length ? (
+                  <p className="muted small">无默认保管资产。</p>
+                ) : (
+                  <div className="v5-handover-list">
+                    {handover.custodianItems.map((i) => (
+                      <div key={i.id} className="v5-handover-item">
+                        <b>{i.name}</b>{i.code ? `（${i.code}）` : ''} · {i.category} · 在库 {i.availableQty}/{i.totalQty}{i.unit}{i.location ? ` · 位置：${i.location}` : ''}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="v5-result-panel" style={{ gridColumn: '1 / -1' }}>
+                <b>五、Markdown 交接单预览</b>
                 <pre className="v5-handover-md" data-testid="admin-handover-preview">{handover.markdown}</pre>
               </div>
             </div>
@@ -519,479 +770,22 @@ export function AdminView({
         </div>
       )}
 
-      {editPhone && (
-        <PhoneModal
-          initial={editPhone}
-          devices={deviceOptions}
-          onClose={() => setEditPhone(null)}
+      {editPhone && <PhoneModal initial={editPhone} devices={deviceOptions} onClose={() => setEditPhone(null)} onSaved={refreshAfterMutation} />}
+      {editSocial && <SocialAccountModal initial={editSocial} platforms={allPlatforms} onClose={() => setEditSocial(null)} onSaved={refreshAfterMutation} />}
+      {editItem && <ItemModal initial={editItem} onClose={() => setEditItem(null)} onSaved={refreshAfterMutation} />}
+      {checkoutTarget && <CheckoutModal item={checkoutTarget} onClose={() => setCheckoutTarget(null)} onSaved={refreshAfterMutation} />}
+      {restockTarget && <RestockModal item={restockTarget} onClose={() => setRestockTarget(null)} onSaved={refreshAfterMutation} />}
+      {returnTarget && <ReturnModal log={returnTarget} onClose={() => setReturnTarget(null)} onSaved={refreshAfterMutation} />}
+      {adjustTarget && (
+        <AdjustModal
+          item={adjustTarget}
+          openLoans={allLogs.filter((l) => l.itemId === adjustTarget.id && l.action === 'checkout' && l.remainingQty > 0)}
+          onClose={() => setAdjustTarget(null)}
           onSaved={refreshAfterMutation}
         />
       )}
-      {editSocial && (
-        <SocialAccountModal
-          initial={editSocial}
-          platforms={allPlatforms}
-          onClose={() => setEditSocial(null)}
-          onSaved={refreshAfterMutation}
-        />
-      )}
-      {editItem && (
-        <ItemModal
-          initial={editItem}
-          onClose={() => setEditItem(null)}
-          onSaved={refreshAfterMutation}
-        />
-      )}
-      {checkoutTarget && (
-        <CheckoutModal
-          item={checkoutTarget}
-          onClose={() => setCheckoutTarget(null)}
-          onSaved={refreshAfterMutation}
-        />
-      )}
-      {restockTarget && (
-        <RestockModal
-          item={restockTarget}
-          onClose={() => setRestockTarget(null)}
-          onSaved={refreshAfterMutation}
-        />
-      )}
-      {returnTarget && (
-        <ReturnModal
-          log={returnTarget}
-          onClose={() => setReturnTarget(null)}
-          onSaved={refreshAfterMutation}
-        />
-      )}
+      {cabinetSealTarget && <CabinetSealModal seal={cabinetSealTarget} onClose={() => setCabinetSealTarget(null)} onSaved={refreshAfterMutation} />}
+      {batchCheckoutOpen && <BatchCheckoutModal items={allItems} onClose={() => setBatchCheckoutOpen(false)} onSaved={refreshAfterMutation} />}
     </div>
-  );
-}
-
-function FilePickerField({
-  fileId,
-  fileName,
-  onPick,
-  placeholder,
-}: {
-  fileId?: number | null;
-  fileName?: string;
-  onPick: (f: { id: number | null; name: string }) => void;
-  placeholder: string;
-}) {
-  const [q, setQ] = useState('');
-  const [hits, setHits] = useState<FileRow[]>([]);
-  useEffect(() => {
-    if (!q.trim()) return setHits([]);
-    const t = setTimeout(() => void api.query({ q, limit: 6 }).then(setHits), 200);
-    return () => clearTimeout(t);
-  }, [q]);
-  return (
-    <div className="form-row">
-      <span>关联凭证文件（可选，如采购单 / 实名协议 / 照片）</span>
-      {fileId ? (
-        <div className="row gap center">
-          <b>{fileName || `文件 #${fileId}`}</b>
-          <button className="link small" type="button" onClick={() => onPick({ id: null, name: '' })}>取消关联</button>
-        </div>
-      ) : (
-        <>
-          <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} />
-          {hits.length > 0 && (
-            <div className="hits">
-              {hits.map((h) => (
-                <div key={h.id} className="hit" onClick={() => { onPick({ id: h.id, name: h.name }); setQ(''); }}>
-                  {h.name}
-                </div>
-              ))}
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-function PhoneModal({
-  initial,
-  devices,
-  onClose,
-  onSaved,
-}: {
-  initial: AdminPhoneInput & { fileName?: string };
-  devices: AdminItem[];
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-}) {
-  const [p, setP] = useState<AdminPhoneInput & { fileName?: string }>({ ...initial });
-  const save = async () => {
-    const res = await attempt(() => api.adminSavePhone(p), '已保存手机号');
-    if (res) {
-      await onSaved();
-      onClose();
-    }
-  };
-  return (
-    <Modal
-      title={<><Icon name="phone" /> {p.id ? '编辑工作手机号' : '登记工作手机号'}</>}
-      onClose={onClose}
-      width={560}
-      footer={<>
-        <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn btn-primary" onClick={save} data-testid="admin-phone-save">保存</button>
-      </>}
-    >
-      <div className="row gap">
-        <label className="form-row grow"><span>手机号码 *</span>
-          <input className="input mono" value={p.phoneNumber} onChange={(e) => setP({ ...p, phoneNumber: e.target.value })} placeholder="如 138-0013-8000 或 +1 310..." autoFocus data-testid="phone-number-input" />
-        </label>
-        <label className="form-row grow"><span>用途标签</span>
-          <input className="input" value={p.label ?? ''} onChange={(e) => setP({ ...p, label: e.target.value })} placeholder="如 北美社媒主号 / 国内行政" data-testid="phone-label-input" />
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>运营商</span>
-          <input className="input" value={p.carrier ?? ''} onChange={(e) => setP({ ...p, carrier: e.target.value })} placeholder="中国移动 / 联通 / T-Mobile" data-testid="phone-carrier-input" />
-        </label>
-        <label className="form-row grow"><span>地区 / 国家</span>
-          <input className="input" value={p.region ?? ''} onChange={(e) => setP({ ...p, region: e.target.value })} placeholder="中国大陆 / 美国 / 英国" />
-        </label>
-        <label className="form-row grow"><span>当前状态</span>
-          <select className="input" value={p.status ?? 'active'} onChange={(e) => setP({ ...p, status: e.target.value as AdminPhoneStatus })}>
-            {(Object.keys(ADMIN_PHONE_STATUS_LABEL) as AdminPhoneStatus[]).map((k) => (
-              <option key={k} value={k}>{ADMIN_PHONE_STATUS_LABEL[k]}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>当前保管人</span>
-          <input className="input" value={p.holder ?? ''} onChange={(e) => setP({ ...p, holder: e.target.value })} placeholder="谁拿着这张卡" data-testid="phone-holder-input" />
-        </label>
-        <label className="form-row grow"><span>实名登记人</span>
-          <input className="input" value={p.realName ?? ''} onChange={(e) => setP({ ...p, realName: e.target.value })} placeholder="营业厅实名主体" />
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>关联实体工作手机（来自物料台账）</span>
-          <select
-            className="input"
-            value={p.deviceItemId ?? ''}
-            onChange={(e) => {
-              const id = e.target.value ? Number(e.target.value) : null;
-              const dev = devices.find((d) => d.id === id);
-              setP({ ...p, deviceItemId: id, deviceLabel: dev ? dev.name : p.deviceLabel });
-            }}
-            data-testid="phone-device-select"
-          >
-            <option value="">不从物料台账选 / 手填型号</option>
-            {devices.map((d) => <option key={d.id} value={d.id}>{d.code ? `${d.code} · ` : ''}{d.name}</option>)}
-          </select>
-        </label>
-        <label className="form-row grow"><span>续费/年审提醒日期（同步到期提醒）</span>
-          <input className="input" type="date" value={p.renewDate ?? ''} onChange={(e) => setP({ ...p, renewDate: e.target.value })} data-testid="phone-renew-input" />
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>套餐资费</span>
-          <input className="input" value={p.planInfo ?? ''} onChange={(e) => setP({ ...p, planInfo: e.target.value })} placeholder="如 39元保号 / 国际漫游包" />
-        </label>
-        {!p.deviceItemId && (
-          <label className="form-row grow"><span>所在手机型号（手填）</span>
-            <input className="input" value={p.deviceLabel ?? ''} onChange={(e) => setP({ ...p, deviceLabel: e.target.value })} placeholder="如 iPhone 15 #2" />
-          </label>
-        )}
-      </div>
-      <FilePickerField fileId={p.fileId} fileName={p.fileName} onPick={(f) => setP({ ...p, fileId: f.id, fileName: f.name })} placeholder="搜素库内办理单/实名图…" />
-      <label className="form-row"><span>备注</span>
-        <input className="input" value={p.note ?? ''} onChange={(e) => setP({ ...p, note: e.target.value })} placeholder="PIN 码说明、流量限制、漫游注意事项…" />
-      </label>
-    </Modal>
-  );
-}
-
-function SocialAccountModal({
-  initial,
-  platforms,
-  onClose,
-  onSaved,
-}: {
-  initial: AdminSocialAccountInput & { phoneLabel?: string };
-  platforms: string[];
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-}) {
-  const [a, setA] = useState<AdminSocialAccountInput & { phoneLabel?: string }>({ ...initial });
-  const save = async () => {
-    const res = await attempt(() => api.adminSaveSocialAccount(a), '已保存社媒账号');
-    if (res) {
-      await onSaved();
-      onClose();
-    }
-  };
-  return (
-    <Modal
-      title={<><Icon name="share" /> {a.id ? '编辑社媒账号' : '绑定社媒账号'} {a.phoneLabel ? `· ${a.phoneLabel}` : ''}</>}
-      onClose={onClose}
-      width={560}
-      footer={<>
-        <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn btn-primary" onClick={save} data-testid="social-acc-save">保存</button>
-      </>}
-    >
-      <div className="row gap">
-        <label className="form-row grow"><span>平台 *</span>
-          <input className="input" list="admin-platform-list" value={a.platform} onChange={(e) => setA({ ...a, platform: e.target.value })} data-testid="social-acc-platform" />
-          <datalist id="admin-platform-list">{platforms.map((p) => <option key={p} value={p} />)}</datalist>
-        </label>
-        <label className="form-row grow"><span>账号名称 / 昵称 *</span>
-          <input className="input" value={a.accountName} onChange={(e) => setA({ ...a, accountName: e.target.value })} placeholder="如 Rayone Official" autoFocus data-testid="social-acc-name" />
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>Handle / 账号 ID</span>
-          <input className="input mono" value={a.handle ?? ''} onChange={(e) => setA({ ...a, handle: e.target.value })} placeholder="@rayonewheels" data-testid="social-acc-handle" />
-        </label>
-        <label className="form-row grow"><span>所属品牌 / 业务线</span>
-          <input className="input" value={a.brand ?? ''} onChange={(e) => setA({ ...a, brand: e.target.value })} placeholder="如 KS ROCK / 自主品牌" data-testid="social-acc-brand" />
-        </label>
-        <label className="form-row grow"><span>运营状态</span>
-          <select className="input" value={a.status ?? 'active'} onChange={(e) => setA({ ...a, status: e.target.value as AdminSocialStatus })}>
-            {(Object.keys(ADMIN_SOCIAL_STATUS_LABEL) as AdminSocialStatus[]).map((k) => (
-              <option key={k} value={k}>{ADMIN_SOCIAL_STATUS_LABEL[k]}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>日常运营人</span>
-          <input className="input" value={a.operator ?? ''} onChange={(e) => setA({ ...a, operator: e.target.value })} placeholder="实际发帖剪辑同事" data-testid="social-acc-operator" />
-        </label>
-        <label className="form-row grow"><span>绑定恢复邮箱</span>
-          <input className="input mono" value={a.boundEmail ?? ''} onChange={(e) => setA({ ...a, boundEmail: e.target.value })} placeholder="ops@example.com" />
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>主页链接</span>
-          <input className="input mono" value={a.profileUrl ?? ''} onChange={(e) => setA({ ...a, profileUrl: e.target.value })} placeholder="https://..." />
-        </label>
-        <label className="form-row grow"><span>粉丝量级</span>
-          <input className="input" value={a.followers ?? ''} onChange={(e) => setA({ ...a, followers: e.target.value })} placeholder="如 12.4k" />
-        </label>
-      </div>
-      <label className="form-row"><span>密码保险箱条目名称（不在此处存明文密码）</span>
-        <input className="input" value={a.vaultHint ?? ''} onChange={(e) => setA({ ...a, vaultHint: e.target.value })} placeholder="例如：TikTok北美主号，对应保险箱记录名" />
-      </label>
-      <label className="form-row"><span>备注</span>
-        <input className="input" value={a.note ?? ''} onChange={(e) => setA({ ...a, note: e.target.value })} placeholder="养号注意、风控记录、蓝V认证进度…" />
-      </label>
-    </Modal>
-  );
-}
-
-function ItemModal({
-  initial,
-  onClose,
-  onSaved,
-}: {
-  initial: AdminItemInput & { fileName?: string };
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-}) {
-  const [it, setIt] = useState<AdminItemInput & { fileName?: string }>({ ...initial });
-  const save = async () => {
-    const res = await attempt(() => api.adminSaveItem(it), '已保存物料/资产');
-    if (res) {
-      await onSaved();
-      onClose();
-    }
-  };
-  return (
-    <Modal
-      title={<><Icon name="box" /> {it.id ? '编辑物料 / 资产' : '登记物料 / 资产'}</>}
-      onClose={onClose}
-      width={560}
-      footer={<>
-        <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn btn-primary" onClick={save} data-testid="admin-item-save">保存</button>
-      </>}
-    >
-      <div className="row gap">
-        <label className="form-row grow"><span>物料 / 资产名称 *</span>
-          <input className="input" value={it.name} onChange={(e) => setIt({ ...it, name: e.target.value })} placeholder="如 iPhone 15 拍摄机 #2 / 轮毂彩页" autoFocus data-testid="item-name-input" />
-        </label>
-        <label className="form-row"><span>资产编号</span>
-          <input className="input mono" value={it.code ?? ''} onChange={(e) => setIt({ ...it, code: e.target.value })} placeholder="XZ-001" style={{ width: 130 }} data-testid="item-code-input" />
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>分类</span>
-          <select className="input" value={it.category ?? '办公耗材'} onChange={(e) => setIt({ ...it, category: e.target.value })} data-testid="item-cat-select">
-            {ADMIN_ITEM_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-        </label>
-        <label className="form-row grow"><span>管理方式</span>
-          <select className="input" value={it.mode ?? 'reusable'} onChange={(e) => setIt({ ...it, mode: e.target.value as AdminItemMode })} data-testid="item-mode-select">
-            <option value="reusable">可借还资产（设备/器材/样品）</option>
-            <option value="consumable">消耗品（领完不还）</option>
-          </select>
-        </label>
-        <label className="form-row grow"><span>状态</span>
-          <select className="input" value={it.status ?? 'normal'} onChange={(e) => setIt({ ...it, status: e.target.value as AdminItemStatus })}>
-            {(Object.keys(ADMIN_ITEM_STATUS_LABEL) as AdminItemStatus[]).map((k) => (
-              <option key={k} value={k}>{ADMIN_ITEM_STATUS_LABEL[k]}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>登记总数</span>
-          <input className="input mono" type="number" min={0} value={it.totalQty ?? 1} onChange={(e) => setIt({ ...it, totalQty: Number(e.target.value) })} data-testid="item-total-input" />
-        </label>
-        <label className="form-row grow"><span>单位</span>
-          <input className="input" value={it.unit ?? '件'} onChange={(e) => setIt({ ...it, unit: e.target.value })} placeholder="台 / 盒 / 本" data-testid="item-unit-input" />
-        </label>
-        <label className="form-row grow"><span>低库存预警阈值（0=不提醒）</span>
-          <input className="input mono" type="number" min={0} value={it.minStock ?? 0} onChange={(e) => setIt({ ...it, minStock: Number(e.target.value) })} data-testid="item-min-input" />
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>规格型号</span>
-          <input className="input" value={it.spec ?? ''} onChange={(e) => setIt({ ...it, spec: e.target.value })} placeholder="如 256G 美版无锁 / 200g 铜版纸" />
-        </label>
-        <label className="form-row grow"><span>存放位置</span>
-          <input className="input" value={it.location ?? ''} onChange={(e) => setIt({ ...it, location: e.target.value })} placeholder="如 行政柜 2 层" />
-        </label>
-        <label className="form-row grow"><span>默认保管人</span>
-          <input className="input" value={it.custodian ?? ''} onChange={(e) => setIt({ ...it, custodian: e.target.value })} placeholder="行政/个人姓名" />
-        </label>
-      </div>
-      <FilePickerField fileId={it.fileId} fileName={it.fileName} onPick={(f) => setIt({ ...it, fileId: f.id, fileName: f.name })} placeholder="搜素库内发票/说明书/实物照片…" />
-      <label className="form-row"><span>备注</span>
-        <input className="input" value={it.note ?? ''} onChange={(e) => setIt({ ...it, note: e.target.value })} placeholder="采购日期、序列号、注意事项…" />
-      </label>
-    </Modal>
-  );
-}
-
-function CheckoutModal({ item, onClose, onSaved }: { item: AdminItem; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [qty, setQty] = useState(1);
-  const [person, setPerson] = useState('');
-  const [department, setDepartment] = useState('');
-  const [purpose, setPurpose] = useState('');
-  const [dueDate, setDueDate] = useState('');
-  const [note, setNote] = useState('');
-  const submit = async () => {
-    const res = await attempt(
-      () => api.adminCheckoutItem({ itemId: item.id, qty, person, department, purpose, dueDate, note }),
-      item.mode === 'reusable' ? '已登记借出' : '已登记领用出库',
-    );
-    if (res) {
-      await onSaved();
-      onClose();
-    }
-  };
-  return (
-    <Modal
-      title={`${item.mode === 'reusable' ? '借出登记' : '领用出库'} · ${item.name}`}
-      onClose={onClose}
-      width={480}
-      footer={<>
-        <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn btn-primary" onClick={submit} data-testid="checkout-submit">确认{item.mode === 'reusable' ? '借出' : '领用'}</button>
-      </>}
-    >
-      <div className="muted small">当前可用库存：<b>{item.availableQty} {item.unit}</b>（总数 {item.totalQty} {item.unit}）</div>
-      <div className="row gap">
-        <label className="form-row grow"><span>领用 / 借用人 *</span>
-          <input className="input" value={person} onChange={(e) => setPerson(e.target.value)} placeholder="员工姓名" autoFocus data-testid="checkout-person" />
-        </label>
-        <label className="form-row"><span>数量 *</span>
-          <input className="input mono" type="number" min={1} max={item.availableQty} value={qty} onChange={(e) => setQty(Number(e.target.value))} style={{ width: 100 }} data-testid="checkout-qty" />
-        </label>
-      </div>
-      <div className="row gap">
-        <label className="form-row grow"><span>部门 / 小组</span>
-          <input className="input" value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="如 海外运营组" />
-        </label>
-        {item.mode === 'reusable' && (
-          <label className="form-row grow"><span>预计归还日（同步到期提醒）</span>
-            <input className="input" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} min={today()} data-testid="checkout-due" />
-          </label>
-        )}
-      </div>
-      <label className="form-row"><span>用途说明</span>
-        <input className="input" value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="如 广交会布展 / 运营TikTok矩阵" data-testid="checkout-purpose" />
-      </label>
-      <label className="form-row"><span>备注</span>
-        <input className="input" value={note} onChange={(e) => setNote(e.target.value)} />
-      </label>
-    </Modal>
-  );
-}
-
-function RestockModal({ item, onClose, onSaved }: { item: AdminItem; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [qty, setQty] = useState(1);
-  const [person, setPerson] = useState('');
-  const [note, setNote] = useState('');
-  const submit = async () => {
-    const res = await attempt(() => api.adminRestockItem(item.id, qty, person, note), '已补货入库');
-    if (res) {
-      await onSaved();
-      onClose();
-    }
-  };
-  return (
-    <Modal
-      title={`补货入库 · ${item.name}`}
-      onClose={onClose}
-      width={420}
-      footer={<>
-        <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn btn-primary" onClick={submit} data-testid="restock-submit">确认入库</button>
-      </>}
-    >
-      <div className="row gap">
-        <label className="form-row grow"><span>增加数量 ({item.unit}) *</span>
-          <input className="input mono" type="number" min={1} value={qty} onChange={(e) => setQty(Number(e.target.value))} autoFocus />
-        </label>
-        <label className="form-row grow"><span>经办人</span>
-          <input className="input" value={person} onChange={(e) => setPerson(e.target.value)} placeholder="如 行政采购" />
-        </label>
-      </div>
-      <label className="form-row"><span>备注</span>
-        <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="供应商 / 采购批次说明" />
-      </label>
-    </Modal>
-  );
-}
-
-function ReturnModal({ log, onClose, onSaved }: { log: AdminLog; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [qty, setQty] = useState(log.remainingQty);
-  const [note, setNote] = useState('');
-  const submit = async () => {
-    const res = await attempt(() => api.adminReturnLoan(log.id, qty, note), '已办理归还');
-    if (res) {
-      await onSaved();
-      onClose();
-    }
-  };
-  return (
-    <Modal
-      title={`办理归还 · ${log.itemName}`}
-      onClose={onClose}
-      width={420}
-      footer={<>
-        <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn btn-primary" onClick={submit} data-testid="return-submit">确认归还</button>
-      </>}
-    >
-      <div className="muted small">借用人：<b>{log.person}</b> · 尚余未还：<b>{log.remainingQty} {log.itemUnit}</b></div>
-      <label className="form-row"><span>本次归还数量 ({log.itemUnit}) *</span>
-        <input className="input mono" type="number" min={1} max={log.remainingQty} value={qty} onChange={(e) => setQty(Number(e.target.value))} autoFocus data-testid="return-qty" />
-      </label>
-      <label className="form-row"><span>归还验收备注</span>
-        <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="配件齐全、屏幕完好…" />
-      </label>
-    </Modal>
   );
 }

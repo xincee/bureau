@@ -8,6 +8,7 @@ import { RemindersView } from './Reminders';
 import { RulesView } from './Rules';
 import { SocialView } from './Social';
 import { AdminView } from './Admin';
+import { SealStudioModal } from './SealStudioModal';
 import { TriageOverlay } from './Triage';
 import { VaultView } from './Vault';
 import { Grid, ListView } from './Grid';
@@ -81,7 +82,7 @@ export function App() {
   const [focusId, setFocusId] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<number | null>(null);
   const [view, setView] = useState<'grid' | 'list'>('grid');
-  const [modal, setModal] = useState<null | { type: 'settings'; tab?: any } | { type: 'organize'; rootId?: number; fromQueue?: boolean } | { type: 'add'; path?: string } | { type: 'batchField' } | { type: 'onboarding' } | { type: 'fileai'; ids: number[] }>(null);
+  const [modal, setModal] = useState<null | { type: 'settings'; tab?: any } | { type: 'organize'; rootId?: number; fromQueue?: boolean } | { type: 'add'; path?: string } | { type: 'batchField' } | { type: 'onboarding' } | { type: 'fileai'; ids: number[] } | { type: 'seal'; file?: FileRow | null; sealId?: number | null }>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [archived, setArchived] = useState<ProjectRec[]>([]);
   const [projectHits, setProjectHits] = useState<ProjectHit[]>([]);
@@ -272,7 +273,7 @@ export function App() {
       }
       if (query && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
-        toast('素库不会删除文件。如需删除，请在资源管理器里操作。', 'info');
+        toast('文枢不会删除文件。如需删除，请在资源管理器里操作。', 'info');
         return;
       }
       if (e.key === 'Escape') {
@@ -451,7 +452,7 @@ export function App() {
     return state.fields.filter((f) => !cat || !f.categories.length || f.categories.includes(cat));
   }, [state, nav]);
 
-  if (!state) return <div className="boot">素库 正在启动…</div>;
+  if (!state) return <div className="boot">文枢 · Bureau 正在启动…</div>;
 
   const newProject = async (fileIds: number[] = []) => {
     const name = await promptDialog(fileIds.length ? `新建项目，放入 ${fileIds.length} 个文件` : '新建项目', '项目名称（例如：RY26-0835 沙特订单、2027 迪拜展、某客户）');
@@ -501,7 +502,7 @@ export function App() {
       const kbIds = kbIdsFromDrop(e);
       if (kbIds.length) return void kbToProject(pid, kbIds);
       const r = await idsFromDrop(e);
-      if (!r.ids.length) return toast('这些文件不在素库里，先关联它们所在的文件夹', 'info');
+      if (!r.ids.length) return toast('这些文件不在文枢里，先关联它们所在的文件夹', 'info');
       const name = state.projects.find((p) => p.id === pid)?.name ?? '';
       const res = await attempt(() => api.addToProject(pid, r.ids));
       if (res) {
@@ -527,7 +528,7 @@ export function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand"><span className="logo">素</span>素库</div>
+        <div className="brand"><span className="logo">文</span>文枢 · Bureau</div>
         <div className="search">
           <Icon name="search" />
           <input
@@ -772,7 +773,7 @@ export function App() {
           ) : nav.kind === 'social' ? (
             <SocialView state={state} dataVersion={dataVersion} onSelect={(id) => setFocusId(id)} onChanged={refreshAll} />
           ) : nav.kind === 'admin' ? (
-            <AdminView state={state} dataVersion={dataVersion} onSelectFile={(id) => setFocusId(id)} onOpenSocial={() => go({ kind: 'social' })} onOpenVault={() => go({ kind: 'vault' })} onChanged={refreshAll} />
+            <AdminView state={state} dataVersion={dataVersion} onSelectFile={(id) => setFocusId(id)} onOpenSocial={() => go({ kind: 'social' })} onOpenVault={() => go({ kind: 'vault' })} onOpenSealStudio={(sealId) => setModal({ type: 'seal', sealId })} onChanged={refreshAll} />
           ) : nav.kind === 'projects' ? (
             <div className="page" data-testid="projects-empty">
               <div className="title-row">
@@ -801,6 +802,7 @@ export function App() {
         {focusId !== null && <Detail id={focusId} dataVersion={dataVersion} state={state} onChanged={refreshAll} onSelect={(id) => setFocusId(id)} onClose={() => setFocusId(null)}
           onProject={(pid, item) => go({ kind: 'project', id: pid, item })}
           onAddToProject={(e, id) => openContextMenu(e, addToProjectItems(state, [id], () => void refreshAll(), (pid) => go({ kind: 'project', id: pid })))}
+          onStampFile={(f) => setModal({ type: 'seal', file: f })}
           kb={{ openEntry: (entryId) => openKb({ entryId }), newFromFile: (f) => setKbEdit({ file: f }), aiDraft: (f) => setKbDraft({ scope: { kind: 'files', ids: [f.id] }, label: f.name }), aiAnalyze: (fileIds) => setModal({ type: 'fileai', ids: fileIds }), settings: kbAct.settings }} />}
       </div>
 
@@ -808,7 +810,7 @@ export function App() {
         <span>{state.roots.length} 个文件夹 · {c.all} 个文件 · 收件箱 {c.inbox}</span>
         <span>{managedCount ? `${managedCount} 个托管文件夹` : '还没有托管文件夹（自动整理需要）'}</span>
         <span className="spacer" />
-        <span className="muted">Ctrl+F 搜索 · 空格 预览 · 方向键移动 · Enter 打开 · 素库从不删除文件</span>
+        <span className="muted">Ctrl+F 搜索 · 空格 预览 · 方向键移动 · Enter 打开 · 文枢从不删除文件</span>
       </footer>
 
       {modal?.type === 'settings' && <SettingsModal state={state} initialTab={modal.tab} onClose={() => setModal(null)} onChanged={refreshAll} />}
@@ -824,6 +826,17 @@ export function App() {
           onChanged={refreshAll}
           onSettings={() => setModal({ type: 'settings', tab: 'ai' })}
           onOpenOrganize={(rootId) => setModal({ type: 'organize', rootId, fromQueue: true })}
+        />
+      )}
+      {modal?.type === 'seal' && (
+        <SealStudioModal
+          initialFile={modal.file}
+          initialSealId={modal.sealId}
+          onClose={() => setModal(null)}
+          onDone={async (res) => {
+            await refreshAll();
+            setFocusId(res.file.id);
+          }}
         />
       )}
       {triage && <TriageOverlay state={state} onClose={() => { setTriage(false); void refreshAll(); }} onChanged={() => void loadState()} />}
@@ -897,9 +910,9 @@ function EmptyState({ nav, state, filtered, onAdd, onOnboarding }: { nav: Nav; s
   if (!state.roots.length) {
     return (
       <div className="empty-state big">
-        <div className="empty-logo">素</div>
-        <h2>欢迎使用素库</h2>
-        <p>先关联一个文件夹：素库会给里面的文件建索引、生成缩略图、按类别归好，原文件不搬动也不复制。</p>
+        <div className="empty-logo">文</div>
+        <h2>欢迎使用文枢 · Bureau</h2>
+        <p>先关联一个文件夹：文枢会给里面的文件建索引、生成缩略图、按类别归好，原文件不搬动也不复制。</p>
         <div className="row gap center">
           <button className="btn btn-primary" onClick={onAdd}><Icon name="folderPlus" size={15} /> 关联文件夹</button>
           <button className="btn" onClick={onOnboarding} data-testid="onboarding-open"><Icon name="wand" size={15} /> 十分钟快速理好</button>

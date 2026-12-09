@@ -1,4 +1,4 @@
-// Wrap out/win-unpacked into release/素库-v<ver>-win-x64.zip with a top-level folder and a Chinese README.
+// Wrap out/win-unpacked into release/文枢-v<ver>-win-x64.zip with a top-level folder and a Chinese README.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,16 +8,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const ver = pkg.version;
 const unpacked = path.join(root, 'out', 'win-unpacked');
-if (!fs.existsSync(path.join(unpacked, '素库.exe'))) throw new Error('out/win-unpacked/素库.exe not found — run electron-builder first');
+if (!fs.existsSync(path.join(unpacked, '文枢.exe'))) throw new Error('out/win-unpacked/文枢.exe not found — run electron-builder first');
 const stage = path.join(root, 'out', 'zip-stage');
-// Optional edition label, e.g. SUKU_ZIP_LABEL=EVA版 → 素库-v0.2.0-EVA版-win-x64.zip with a top-level folder of the same name,
+// Optional edition label, e.g. SUKU_ZIP_LABEL=EVA版 → 文枢-v0.4.6-EVA版-win-x64.zip with a top-level folder of the same name,
 // so two editions of one version neither overwrite each other's zip nor unpack into the same folder.
 const label = (process.env.SUKU_ZIP_LABEL || '').replace(/[\\/:*?"<>|]/g, '').trim();
-const folder = label ? `素库-v${ver}-${label}` : `素库-v${ver}`;
+const folder = label ? `文枢-v${ver}-${label}` : `文枢-v${ver}`;
 fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(stage, { recursive: true });
 fs.cpSync(unpacked, path.join(stage, folder), { recursive: true });
-const readme = fs.readFileSync(path.join(root, 'build', 'README-zip.txt'), 'utf8').replaceAll('素库-v{{VERSION}}', folder).replaceAll('{{VERSION}}', ver);
+const readme = fs.readFileSync(path.join(root, 'build', 'README-zip.txt'), 'utf8').replaceAll('文枢-v{{VERSION}}', folder).replaceAll('素库-v{{VERSION}}', folder).replaceAll('{{VERSION}}', ver);
 // UTF-8 with BOM + CRLF so it opens cleanly in Windows Notepad.
 fs.writeFileSync(path.join(stage, folder, '使用说明（先看这里）.txt'), '﻿' + readme.replace(/\r?\n/g, '\r\n'));
 // Licence texts of the bundled open-source components (also inside the app as dist/THIRD-PARTY-LICENSES.txt).
