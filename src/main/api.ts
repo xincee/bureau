@@ -1,16 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, shell } from 'electron';
-import { ContentIndex, contentJobKind, eligibleExts, extractDocText, DOC_EXT, OCR_IMAGE_EXT, PDF_EXT } from '../core/content';
+import { ContentIndex, contentJobKind, eligibleExts, extractDocText, parseSpreadsheetPreview, DOC_EXT, OCR_IMAGE_EXT, PDF_EXT } from '../core/content';
 import * as reminders from '../core/reminders';
 import * as admin from '../core/admin';
-import { nextStampedPath, parsePngDataUrl, stampPdfBytes, type CrossPageStampOption, type StampPlacement } from '../core/stamp';
+import { generateAuditCode, nextStampedPath, parsePngDataUrl, sha256Hex, stampPdfBytes, type CrossPageStampOption, type StampPlacement } from '../core/stamp';
 import * as rules from '../core/rules';
 import * as publish from '../core/publish';
 import { DEFAULT_GEN, generatePassword, passwordStrength, Vault, type EntryInput, type GenOptions } from '../core/vault';
 import type { ContentMode, MetaSnapshot } from '../core/store';
-import { CATEGORIES, classify, DEFAULT_CATEGORY_RULES } from '../core/categories';
-import { FIELD_TYPE_LABEL, extractFieldSuggestions, type NewFieldDef } from '../core/fields';
+import { CATEGORIES, classify, classifyFromText, DEFAULT_CATEGORY_RULES } from '../core/categories';
+import { FIELD_TYPE_LABEL, extractFieldSuggestions, extractFieldSuggestionsFromText, type NewFieldDef } from '../core/fields';
 import { scanRoot } from '../core/indexer';
 import { extOf, KIND_LABEL, kindOf } from '../core/kinds';
 import { BUILTIN_TOKENS, dateTokens, renderFolderTemplate, renderTemplate, SEQ_PLACEHOLDER } from '../core/naming';
@@ -38,7 +38,7 @@ import {
 } from '../core/fileai';
 import * as kb from '../core/knowledge';
 import { ask } from '../core/kbsearch';
-import { draftBatches, MAX_BATCHES, PER_FILE_CHARS, proposalToInput, runAnswer, runDraft, type ChatFn, type DraftFile } from '../core/kbai';
+import { draftBatches, MAX_BATCHES, parseReconcileReply, PER_FILE_CHARS, proposalToInput, reconcileMessages, runAnswer, runDraft, type ChatFn, type DraftFile, type ReconcileProposal } from '../core/kbai';
 import { buildHandbook, handbookDocx, handbookMarkdown, selectForHandbook, type HandbookOptions } from '../core/kbexport';
 
 export interface Paths {
@@ -55,6 +55,8 @@ export interface Paths {
 type Emit = (evt: Record<string, unknown>) => void;
 
 /** Hooks into Electron-only things the API triggers (set by main.ts). */
+export interface LoginItemStatus { supported: boolean; enabled: boolean; error?: string }
+
 export interface ApiHooks {
   /** Make sure the low-priority OCR window is running. */
   ensureOcr?: () => void;
@@ -76,6 +78,9 @@ export interface ApiHooks {
   /** v0.5: Windows Explorer context menu hooks. */
   shellMenuStatus?: () => ShellMenuStatus;
   setShellMenuEnabled?: (enabled: boolean) => ShellMenuStatus;
+  /** Auto-launch at login hooks. */
+  loginItemStatus?: () => LoginItemStatus;
+  setLoginItemEnabled?: (enabled: boolean) => LoginItemStatus;
   /** v0.5: refresh tray badge & tooltip. */
   trayRefresh?: () => void;
 }
@@ -496,12 +501,13 @@ export class Api {
   // ------------------------------------------------------------------ thumbnails
   thumbJobs(limit = 8) {
     return this.store
-      .all<{ id: number; kind: string; ext: string; mtime: number }>(
-        `SELECT f.id, f.kind, f.ext, f.mtime FROM files f JOIN roots r ON r.id = f.root_id
-         WHERE f.thumb = 'none' AND f.kind IN ('image', 'video') AND r.online = 1 ORDER BY f.added_at DESC, f.id DESC LIMIT ?`,
+      .all<{ id: number; kind: string; ext: string; mtime: number; size: number }>(
+        `SELECT f.id, f.kind, f.ext, f.mtime, f.size FROM files f JOIN roots r ON r.id = f.root_id
+         WHERE f.thumb = 'none' AND (f.kind IN ('image', 'video') OR lower(f.ext) = 'pdf') AND r.online = 1
+         ORDER BY f.added_at DESC, f.id DESC LIMIT ?`,
         [limit],
       )
-      .map((r) => ({ id: Number(r.id), kind: String(r.kind), ext: String(r.ext), mtime: Number(r.mtime) }));
+      .map((r) => ({ id: Number(r.id), kind: String(r.kind), ext: String(r.ext), mtime: Number(r.mtime), size: Number(r.size) }));
   }
   saveThumb(id: number, data: { thumb?: string; strip?: string; frames?: number; width?: number; height?: number; duration?: number; status?: string }) {
     fs.mkdirSync(this.paths.thumbs, { recursive: true });
@@ -774,14 +780,26 @@ export class Api {
   savePublish(r: publish.NewPublishRecord) {
     return publish.savePublish(this.store, r);
   }
+  savePublishBatch(
+    base: publish.NewPublishRecord,
+    targets: { accountId?: number | null; platform?: string; account?: string; brand?: string }[],
+  ) {
+    return publish.savePublishBatch(this.store, base, targets);
+  }
   setPublishStatus(id: number, status: publish.PublishStatus) {
     publish.setPublishStatus(this.store, id, status, reminders.ymd());
+  }
+  setPublishDate(id: number, date: string) {
+    return publish.setPublishDate(this.store, id, date);
   }
   deletePublish(id: number) {
     publish.deletePublish(this.store, id);
   }
   calendarMonth(month: string) {
     return publish.calendarMonth(this.store, month);
+  }
+  staleSocialAccounts(staleDays = 14) {
+    return publish.accountLastPublished(this.store, staleDays, reminders.ymd());
   }
 
   // ------------------------------------------------------------------ content index / OCR
@@ -849,12 +867,18 @@ export class Api {
           let status = 'ok';
           try {
             const text = await extractDocText(String(r.path), String(r.ext));
-            if (text) this.content.set(Number(r.id), text, 'text');
-            else status = 'empty';
+            if (text) {
+              this.content.set(Number(r.id), text, 'text');
+              this.store.run('UPDATE files SET text_status = ?, text_at = ? WHERE id = ?', ['ok', Date.now(), r.id]);
+              this.onContentIndexed(Number(r.id), text, 'text');
+            } else {
+              status = 'empty';
+              this.store.run('UPDATE files SET text_status = ?, text_at = ? WHERE id = ?', [status, Date.now(), r.id]);
+            }
           } catch (e: any) {
             status = e?.message === 'too-large' ? 'skipped' : 'error';
+            this.store.run('UPDATE files SET text_status = ?, text_at = ? WHERE id = ?', [status, Date.now(), r.id]);
           }
-          this.store.run('UPDATE files SET text_status = ?, text_at = ? WHERE id = ?', [status, Date.now(), r.id]);
           this.lastContent = { id: Number(r.id), name: String(r.name), at: Date.now() };
           // Stay out of the way of the UI.
           await new Promise((res) => setTimeout(res, 15));
@@ -863,6 +887,39 @@ export class Api {
       }
     } finally {
       this.docLoopRunning = false;
+    }
+  }
+
+  private onContentIndexed(id: number, text: string, method: string) {
+    try {
+      const f = this.store.getFile(id);
+      if (!f || !text.trim()) return;
+      let touched = false;
+      const existingSug = new Set(this.store.getSuggestions(id).map((s) => s.fieldId));
+      const textSugs = extractFieldSuggestionsFromText(text, this.store.listFields(), method === 'ocr' ? 'OCR 识别' : '文档文字')
+        .filter((s) => !existingSug.has(s.fieldId));
+      if (textSugs.length) {
+        this.store.setSuggestions(id, textSugs);
+        touched = true;
+      }
+      if (!f.category && !f.suggestedCategory) {
+        const cls = classifyFromText(text, f.ext, this.store.getConfig().categoryRules);
+        if (cls.category) {
+          this.store.run('UPDATE files SET suggested_category = ? WHERE id = ?', [cls.category, id]);
+          touched = true;
+        }
+      }
+      const sum = rules.runTrigger(this.store, 'contentIndexed', [id]);
+      if (sum.files > 0) {
+        touched = true;
+        this.emit({ type: 'rules-ran', files: sum.files, rules: sum.rules, queued: sum.queued });
+      }
+      if (touched) {
+        this.store.save();
+        this.emit({ type: 'index-changed', updated: 1 });
+      }
+    } catch (e: any) {
+      this.emit({ type: 'error', message: `正文联动规则出错：${e?.message ?? e}` });
     }
   }
 
@@ -886,9 +943,12 @@ export class Api {
   saveContentResult(id: number, res: { text?: string; method?: string; status: string }) {
     this.contentRunning.delete(id);
     if (!this.store.get('SELECT 1 FROM files WHERE id = ?', [id])) return false;
-    if (res.status === 'ok' && res.text?.trim()) this.content?.set(id, res.text, res.method ?? 'ocr');
-    const status = res.status === 'ok' && !res.text?.trim() ? 'empty' : res.status;
+    const text = res.status === 'ok' ? (res.text ?? '') : '';
+    const method = res.method ?? 'ocr';
+    if (res.status === 'ok' && text.trim()) this.content?.set(id, text, method);
+    const status = res.status === 'ok' && !text.trim() ? 'empty' : res.status;
     this.store.run('UPDATE files SET text_status = ?, text_at = ? WHERE id = ?', [status, Date.now(), id]);
+    if (res.status === 'ok' && text.trim()) this.onContentIndexed(id, text, method);
     const f = this.store.get<{ name: string }>('SELECT name FROM files WHERE id = ?', [id]);
     this.lastContent = { id, name: String(f?.name ?? ''), at: Date.now() };
     this.emit({ type: 'content-progress', ...this.contentStatus() });
@@ -921,6 +981,14 @@ export class Api {
     } finally {
       fs.closeSync(fd);
     }
+  }
+  previewTable(id: number) {
+    const f = this.store.getFile(id);
+    if (!f) throw new Error('文件不存在');
+    if (!fs.existsSync(f.path)) throw new Error('原文件不可访问');
+    const st = fs.statSync(f.path);
+    if (st.size > 25 * 1024 * 1024) throw new Error('表格超过 25MB，请用默认程序打开');
+    return parseSpreadsheetPreview(new Uint8Array(fs.readFileSync(f.path)), f.ext);
   }
 
   // ------------------------------------------------------------------ password vault
@@ -1202,6 +1270,63 @@ export class Api {
   kbDraftConfirm(id: number) {
     return kb.confirmDraft(this.store, id);
   }
+  async kbSourceDiff(entryId: number): Promise<kb.SourceDiff[]> {
+    const entry = kb.getEntry(this.store, entryId);
+    if (!entry) throw new Error('这条知识不存在');
+    const out: kb.SourceDiff[] = [];
+    for (const s of entry.sources) {
+      if (s.state !== 'changed' && s.state !== 'newer') continue;
+      const targetId = s.latest?.id ?? s.fileId;
+      if (!targetId) continue;
+      let text = this.content?.get(targetId)?.text ?? '';
+      if (!text.trim()) {
+        const f = this.store.getFile(targetId);
+        if (f && fs.existsSync(f.path)) {
+          try {
+            text = await extractDocText(f.path, f.ext);
+          } catch {
+            text = '';
+          }
+        }
+      }
+      const diff = kb.computeSourceDiff(s.snippet, text, entry.question);
+      out.push({
+        sourceId: s.id,
+        fileId: s.fileId ?? targetId,
+        fileName: s.fileName,
+        latestFileId: s.latest?.id ?? null,
+        latestFileName: s.latest?.name ?? s.fileName,
+        oldSnippet: s.snippet,
+        matchedPassage: diff.matchedPassage,
+        line: diff.line,
+        changedNums: diff.changedNums,
+        addedLines: diff.addedLines,
+        removedLines: diff.removedLines,
+        noText: !text.trim(),
+      });
+    }
+    return out;
+  }
+  async kbAiReconcile(entryId: number): Promise<ReconcileProposal> {
+    const entry = kb.getEntry(this.store, entryId);
+    if (!entry) throw new Error('这条知识不存在');
+    const send = this.aiChat();
+    const diffs = await this.kbSourceDiff(entryId);
+    const payload = diffs
+      .filter((d) => !d.noText)
+      .map((d) => ({
+        sourceIndex: entry.sources.findIndex((s) => s.id === d.sourceId) + 1,
+        fileName: d.latestFileName || d.fileName,
+        oldSnippet: d.oldSnippet,
+        newPassage: d.matchedPassage,
+        line: d.line,
+      }));
+    if (!payload.length) {
+      throw new Error('发生变化的出处文件尚未提取到可比对的正文，请先在 设置 → 文件夹 开启文字搜索并扫描');
+    }
+    const reply = await send(reconcileMessages({ question: entry.question, answer: entry.answer }, payload));
+    return parseReconcileReply(reply, payload);
+  }
 
   /** 问答 without AI: best-matching entries, then passages of file text. */
   kbAsk(question: string) {
@@ -1430,6 +1555,19 @@ export class Api {
       enabled: false,
       command: '',
       error: '未接入资源管理器右键菜单服务',
+    };
+  }
+  loginItemStatus(): LoginItemStatus {
+    return this.hooks.loginItemStatus?.() ?? {
+      supported: process.platform === 'win32' || process.platform === 'darwin',
+      enabled: false,
+    };
+  }
+  setLoginItemEnabled(enabled: boolean): LoginItemStatus {
+    return this.hooks.setLoginItemEnabled?.(enabled) ?? {
+      supported: process.platform === 'win32' || process.platform === 'darwin',
+      enabled: false,
+      error: '未接入开机自启服务',
     };
   }
 
@@ -1819,15 +1957,35 @@ export class Api {
   adminExportItemsCsv() {
     return admin.exportAdminItemsCsv(this.store);
   }
-  async adminSaveCsv(kind: 'seals' | 'items', opts: { itemId?: number } = {}): Promise<{ file: string; rows: number } | null> {
-    const isSeals = kind === 'seals';
-    const csv = isSeals ? admin.exportSealLedgerCsv(this.store, opts) : admin.exportAdminItemsCsv(this.store);
-    const rows = isSeals ? admin.sealLedgerLogs(this.store, opts).length : admin.listAdminItems(this.store).length;
+  async adminSaveCsv(
+    kind: 'seals' | 'items' | 'phones',
+    opts: { itemId?: number; q?: string; status?: string; platform?: string; holder?: string } = {},
+  ): Promise<{ file: string; rows: number } | null> {
+    const csv =
+      kind === 'seals'
+        ? admin.exportSealLedgerCsv(this.store, opts)
+        : kind === 'phones'
+          ? admin.exportAdminPhonesCsv(this.store, opts)
+          : admin.exportAdminItemsCsv(this.store);
+    const rows =
+      kind === 'seals'
+        ? admin.sealLedgerLogs(this.store, opts).length
+        : kind === 'phones'
+          ? admin.listAdminPhones(this.store, opts).reduce((n, p) => n + Math.max(1, p.accounts.length), 0)
+          : admin.listAdminItems(this.store).length;
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const dateTag = reminders.ymd().replace(/-/g, '');
+    const title =
+      kind === 'seals' ? '导出用印审计台账 CSV' : kind === 'phones' ? '导出工作手机号与社媒矩阵 CSV' : '导出行政物料台账 CSV';
+    const defaultPath =
+      kind === 'seals'
+        ? `文枢-用印台账-${dateTag}.csv`
+        : kind === 'phones'
+          ? `文枢-手机号与社媒矩阵-${dateTag}.csv`
+          : `文枢-行政物料台账-${dateTag}.csv`;
     const r = await dialog.showSaveDialog(win, {
-      title: isSeals ? '导出用印审计台账 CSV' : '导出行政物料台账 CSV',
-      defaultPath: isSeals ? `文枢-用印台账-${dateTag}.csv` : `文枢-行政物料台账-${dateTag}.csv`,
+      title,
+      defaultPath,
       filters: [{ name: 'Excel CSV 表格', extensions: ['csv'] }],
     });
     if (r.canceled || !r.filePath) return null;
@@ -1872,10 +2030,13 @@ export class Api {
     purpose: string;
     approver?: string;
     sealPin?: string;
+    sealPins?: Record<number, string>;
     note?: string;
-    placements?: StampPlacement[];
+    placements?: (StampPlacement & { sealItemId?: number })[];
     crossPage?: CrossPageStampOption;
     stampedImageBase64?: string;
+    watermarkPngBase64?: string;
+    watermarkText?: string;
     targetMode?: 'same-folder' | 'inbox';
   }) {
     const person = String(input.person ?? '').trim();
@@ -1889,11 +2050,30 @@ export class Api {
     if (!sourceRoot?.online || !fs.existsSync(source.path)) {
       throw new Error('原文件当前离线或已被移走，无法盖章');
     }
-    const sealItem = admin.listAdminItems(this.store).find((x) => x.id === Number(input.sealItemId));
+    const allAdminItems = admin.listAdminItems(this.store);
+    const sealItem = allAdminItems.find((x) => x.id === Number(input.sealItemId));
     if (!sealItem) throw new Error('找不到选择的印章');
     if (sealItem.status === 'retired') throw new Error('该印章已标记停用/报废，无法用印');
     if (!sealItem.sealImage) throw new Error('该印章尚未上传电子印章透明底图，请先在印章卡片点击「编辑」上传或抠图');
-    admin.verifyAdminSealPin(this.store, sealItem.id, input.sealPin);
+    admin.verifyAdminSealPin(this.store, sealItem.id, input.sealPin ?? input.sealPins?.[sealItem.id]);
+
+    const extraSealsBytes: Record<string, Uint8Array> = {};
+    const extraSealsMeta: { id: number; name: string }[] = [];
+    const seenExtra = new Set<number>();
+    const rawPlacements = input.placements ?? [];
+    for (const pl of rawPlacements) {
+      const sid = Number(pl.sealItemId ?? sealItem.id);
+      if (sid && sid !== sealItem.id && !seenExtra.has(sid)) {
+        const extra = allAdminItems.find((x) => x.id === sid);
+        if (!extra) throw new Error(`找不到选用的印章 #${sid}`);
+        if (extra.status === 'retired') throw new Error(`印章「${extra.name}」已停用/报废`);
+        if (!extra.sealImage) throw new Error(`印章「${extra.name}」尚未上传透明底图`);
+        admin.verifyAdminSealPin(this.store, extra.id, input.sealPins?.[extra.id] ?? input.sealPin);
+        extraSealsBytes[String(extra.id)] = parsePngDataUrl(extra.sealImage);
+        extraSealsMeta.push({ id: extra.id, name: extra.name });
+        seenExtra.add(sid);
+      }
+    }
 
     const srcExt = source.ext.toLowerCase();
     let outBytes: Buffer | Uint8Array;
@@ -1904,7 +2084,15 @@ export class Api {
     if (srcExt === 'pdf') {
       const pdfBytes = fs.readFileSync(source.path);
       const sealPng = parsePngDataUrl(sealItem.sealImage);
-      const stamped = await stampPdfBytes(pdfBytes, sealPng, input.placements ?? [], input.crossPage);
+      const wmPng = input.watermarkPngBase64 ? parsePngDataUrl(input.watermarkPngBase64) : undefined;
+      const normalizedPlacements: StampPlacement[] = rawPlacements.map((pl) => ({
+        ...pl,
+        sealKey: pl.sealItemId && pl.sealItemId !== sealItem.id ? String(pl.sealItemId) : undefined,
+      }));
+      const stamped = await stampPdfBytes(pdfBytes, sealPng, normalizedPlacements, input.crossPage, {
+        extraSeals: extraSealsBytes,
+        watermarkPng: wmPng,
+      });
       outBytes = stamped.bytes;
       outExt = '.pdf';
       stampedPages = stamped.stampedPages;
@@ -1918,6 +2106,9 @@ export class Api {
     } else {
       throw new Error(`暂不支持给 .${source.ext} 文件直接视觉盖章（支持 PDF / PNG / JPG / WebP）`);
     }
+
+    const outputSha256 = sha256Hex(outBytes);
+    const auditCode = generateAuditCode(outputSha256);
 
     const extDir = externalInboxDir(this.paths.userData);
     let targetRoot = sourceRoot;
@@ -1964,14 +2155,42 @@ export class Api {
       pages: stampedPages,
       sourceFileId: source.id,
       sourceFileName: source.name,
+      outputSha256,
+      auditCode,
+      watermarkText: input.watermarkText,
+      extraSeals: extraSealsMeta,
       fileId: addedRow.id,
-      sealPin: input.sealPin,
+      sealPin: input.sealPin ?? input.sealPins?.[sealItem.id],
       note: input.note,
     });
     this.store.save();
     this.emit({ type: 'index-changed', added: 1 });
     this.hooks.trayRefresh?.();
     return { file: addedRow, log: logged.log, item: logged.item, outPath };
+  }
+  adminVerifySealFile(input: { fileId?: number; filePath?: string }) {
+    let targetPath = input.filePath ? String(input.filePath) : '';
+    if (!targetPath && input.fileId) {
+      const f = this.store.getFile(Number(input.fileId));
+      if (!f) throw new Error('找不到指定文件');
+      targetPath = f.path;
+    }
+    if (!targetPath || !fs.existsSync(targetPath)) throw new Error('文件不存在或所在磁盘已离线');
+    const bytes = new Uint8Array(fs.readFileSync(targetPath));
+    const sha256 = sha256Hex(bytes);
+    const matches = admin.verifySealFileHash(this.store, sha256);
+    return { fileName: path.basename(targetPath), filePath: targetPath, sha256, matches };
+  }
+  async adminPickAndVerifySealFile() {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择待验真 PDF 或图片文件',
+      properties: ['openFile'],
+      filters: [{ name: '盖章成品 (PDF / 图片)', extensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp'] }],
+    });
+    const fp = r.canceled ? null : r.filePaths[0];
+    if (!fp) return null;
+    return this.adminVerifySealFile({ filePath: fp });
   }
   adminListPhones(filter: Parameters<typeof admin.listAdminPhones>[1] = {}) {
     return admin.listAdminPhones(this.store, filter);
@@ -1990,6 +2209,15 @@ export class Api {
   }
   adminSocialSuggestions(platform?: string) {
     return admin.listSocialAccountSuggestions(this.store, platform);
+  }
+  adminUpdateSample(
+    logId: number,
+    patch: { sampleStatus?: admin.SampleStatus; followUpDate?: string; trackingNo?: string; counterparty?: string; note?: string },
+  ) {
+    return admin.updateAdminLogSample(this.store, logId, patch);
+  }
+  adminCounterparties(q?: string) {
+    return admin.listCounterpartyDossiers(this.store, q);
   }
   adminListPeople() {
     return admin.listAdminPeople(this.store);

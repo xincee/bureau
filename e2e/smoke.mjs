@@ -160,6 +160,7 @@ try {
   await page.waitForTimeout(300);
 
   // Version proposals.
+  if (!(await page.getByTestId('nav-versions').isVisible())) await page.getByTestId('side-toggle-tools').click();
   await page.getByTestId('nav-versions').click();
   await page.locator('[data-testid="proposal"]').first().waitFor();
   const proposals = await page.locator('[data-testid="proposal"]').count();
@@ -253,6 +254,7 @@ try {
   check('撤销：所有文件名字和位置完全恢复', JSON.stringify(restored) === JSON.stringify(before));
   check('撤销：整理新建的文件夹已移除', JSON.stringify(dirList(lib)) === JSON.stringify(beforeDirs));
   await page.getByRole('button', { name: '完成' }).click();
+  if (!(await page.getByTestId('nav-batches').isVisible())) await page.getByTestId('side-toggle-tools').click();
   await page.getByTestId('nav-batches').click();
   await waitText('整理记录');
   await page.waitForTimeout(300);

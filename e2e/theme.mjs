@@ -378,6 +378,7 @@ export async function shootGallery({ app, page, shooter }) {
   await snap('状态-首页看板-有过期提醒');
 
   // 7. locked vault
+  if (!(await page.getByTestId('nav-vault').isVisible())) await page.getByTestId('side-toggle-tools').click();
   await page.getByTestId('nav-vault').click();
   await page.getByTestId('vault').waitFor();
   const lock = page.getByTestId('vault-lock');

@@ -255,6 +255,32 @@ try {
   const quickHiddenEsc = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().includes('quick.html') && w.isVisible()));
   check('快捷搜索条：按 Esc 隐藏', !quickHiddenEsc);
 
+  // ------------------------------------------------------------------ 5b. 侧边栏精简折叠与分类工作台总览
+  const toolsHiddenInit = !(await page.getByTestId('nav-rules').isVisible());
+  await page.getByTestId('side-toggle-tools').click();
+  const toolsVisibleAfter = await page.getByTestId('nav-rules').isVisible();
+  await page.getByTestId('side-toggle-tools').click();
+  const toolsCollapsedBack = !(await page.getByTestId('nav-rules').isVisible());
+  await page.getByTestId('nav-workbench').click();
+  await page.getByTestId('workbench-page').waitFor({ timeout: 5000 });
+  const wbOk =
+    (await page.getByTestId('wb-group-collab').isVisible()) &&
+    (await page.getByTestId('wb-group-ops').isVisible()) &&
+    (await page.getByTestId('wb-group-tools').isVisible());
+  check('侧边栏分组折叠 & 工作台总览三类卡片展示正常', toolsHiddenInit && toolsVisibleAfter && toolsCollapsedBack && wbOk);
+
+  if (process.env.SUKU_SIDEBAR_SHOTS) {
+    fs.mkdirSync(process.env.SUKU_SIDEBAR_SHOTS, { recursive: true });
+    await page.evaluate(() => document.querySelector('.toasts')?.style.setProperty('visibility', 'hidden'));
+    for (const [themeId, label] of THEMES) {
+      await setThemeAttr(page, themeId);
+      await page.waitForTimeout(180);
+      await page.screenshot({ path: path.join(process.env.SUKU_SIDEBAR_SHOTS, `workbench-${label}.png`) });
+    }
+    await setThemeAttr(page, 'standard');
+    await page.evaluate(() => document.querySelector('.toasts')?.style.removeProperty('visibility'));
+  }
+
   // Close app cleanly (verify SUKU_E2E exits cleanly without hanging in tray).
   await app.close();
   app = null;

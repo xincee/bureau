@@ -10,7 +10,7 @@ export const THEME_LABEL: Record<ThemeId, string> = {
 
 export const THEME_HINT: Record<ThemeId, string> = {
   standard: '浅灰底、蓝色按钮，和以前一样。',
-  'hazard-dark': '黑底、橙色标题条、红色警示。',
+  'hazard-dark': '黑底、红色标题条、高对比战术控制台。',
   'hazard-light': '纯白底、橙色标题条、红色警示。',
 };
 

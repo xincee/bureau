@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { api, fmtDate, type Action, type AppState, type Change, type Condition, type FilePlan, type NewRule, type QueueItem, type Rule, type RuleLogRec, type Trigger } from './api';
 import { attempt, confirmDialog, Icon, Modal, toast } from './ui';
+import { useLocale } from './i18n';
 
 // ------------------------------------------------------------------ descriptions
 export function triggerText(t: Trigger, state: AppState): string {
   if (t.type === 'indexed') return '新文件收录时';
   if (t.type === 'changed') return '文件内容变化时';
+  if (t.type === 'contentIndexed') return '正文 / OCR 提取完成时';
   const f = state.fields.find((x) => x.id === t.fieldId);
   return `每天检查：「${f?.name ?? '?'}」前 ${t.daysBefore} 天`;
 }
@@ -14,6 +16,7 @@ export function conditionText(c: Condition, state: AppState): string {
   switch (c.type) {
     case 'folder': return c.rootId ? `在文件夹「${state.roots.find((r) => r.id === c.rootId)?.label ?? '?'}」${c.pathContains ? `且路径含「${c.pathContains}」` : ''}` : `路径包含「${c.pathContains ?? ''}」`;
     case 'name': return c.op === 'regex' ? `文件名匹配 /${c.value}/` : `文件名${c.op === 'contains' ? '包含' : '不含'}「${c.value.split('|').join('」或「')}」`;
+    case 'content': return c.op === 'regex' ? `文档正文匹配 /${c.value}/` : `文档正文${c.op === 'contains' ? '包含' : '不含'}「${c.value.split('|').join('」或「')}」`;
     case 'kind': return `类型是 ${KIND_NAMES(state, c.kinds)}`;
     case 'ext': return `扩展名是 ${c.exts.join('、')}`;
     case 'size': return `大小 ${c.op === 'gte' ? '≥' : '≤'} ${c.mb} MB`;
@@ -31,6 +34,7 @@ export function actionText(a: Action, state: AppState): string {
     case 'setCategory': return `设类别「${a.category}」`;
     case 'addTags': return `加标签 ${a.tags.map((t) => `「${t}」`).join('')}`;
     case 'setField': return `「${state.fields.find((x) => x.id === a.fieldId)?.name ?? '?'}」填 ${a.value}`;
+    case 'extractFieldRegex': return `从正文正则提取到「${state.fields.find((x) => x.id === a.fieldId)?.name ?? '?'}」`;
     case 'addReminder': return `加提醒「${a.title}」：${a.fieldId ? `按「${state.fields.find((x) => x.id === a.fieldId)?.name ?? '?'}」的日期` : `${a.days ?? 0} 天后到期`}，提前 ${a.remindDays.join('/')} 天`;
     case 'organize': return `排队整理（预览确认后才改名/移动）${a.keepFolder ? '：留在原文件夹' : a.folder ? `：放到 ${a.folder}` : ''}${a.name ? `，命名 ${a.name}` : ''}`;
   }
@@ -49,6 +53,7 @@ export function changeText(c: Change): string {
 export function RulesView({ state, dataVersion, onChanged, onSelect, onOrganizeQueue }: {
   state: AppState; dataVersion: number; onChanged: () => void; onSelect: (id: number) => void; onOrganizeQueue: () => void;
 }) {
+  const { bi } = useLocale();
   const [tab, setTab] = useState<'rules' | 'log' | 'queue'>('rules');
   const [rules, setRules] = useState<Rule[]>([]);
   const [log, setLog] = useState<RuleLogRec[]>([]);
@@ -77,46 +82,46 @@ export function RulesView({ state, dataVersion, onChanged, onSelect, onOrganizeQ
     <div className="page" data-testid="rules">
       <div className="row between center">
         <div>
-          <h2>自动规则</h2>
-          <p className="muted">「什么时候 → 满足什么条件 → 自动做什么」。规则只改类别、标签、字段和提醒，每次执行都能撤销；要改名/移动的文件会排队，等你在「自动整理」里预览确认。规则永远不删除文件。</p>
+          <h2>{bi('自动规则', 'Auto Rules')}</h2>
+          <p className="muted small">{bi('自动分类与打标签 · 改名需预览确认 · 永不删文件', 'Auto-tag & categorize · Renames queued for preview · Never deletes')}</p>
         </div>
         <div className="row gap">
           <select className="input" value="" onChange={(e) => { const t = templates[Number(e.target.value)]; if (t) setEdit({ ...t, enabled: true }); }}>
-            <option value="">从模板新建…</option>
+            <option value="">{bi('从模板新建…', 'From Template…')}</option>
             {templates.map((t, i) => <option key={i} value={i}>{t.name}</option>)}
           </select>
-          <button className="btn btn-primary" onClick={() => setEdit({ name: '', enabled: true, trigger: { type: 'indexed' }, match: 'all', conditions: [], actions: [] })} data-testid="rule-new"><Icon name="plus" size={14} /> 新建规则</button>
+          <button className="btn btn-primary" onClick={() => setEdit({ name: '', enabled: true, trigger: { type: 'indexed' }, match: 'all', conditions: [], actions: [] })} data-testid="rule-new"><Icon name="plus" size={14} /> {bi('新建规则', 'New Rule')}</button>
         </div>
       </div>
       <div className="tabs" style={{ margin: '10px 0 12px' }}>
-        <button className={tab === 'rules' ? 'on' : ''} onClick={() => setTab('rules')}>规则（{rules.length}）</button>
-        <button className={tab === 'log' ? 'on' : ''} onClick={() => setTab('log')} data-testid="rule-log-tab">执行记录</button>
-        <button className={tab === 'queue' ? 'on' : ''} onClick={() => setTab('queue')}>等待整理（{queue.length}）</button>
+        <button className={tab === 'rules' ? 'on' : ''} onClick={() => setTab('rules')}>{bi(`规则（${rules.length}）`, `Rules (${rules.length})`)}</button>
+        <button className={tab === 'log' ? 'on' : ''} onClick={() => setTab('log')} data-testid="rule-log-tab">{bi('执行记录', 'Run Log')}</button>
+        <button className={tab === 'queue' ? 'on' : ''} onClick={() => setTab('queue')}>{bi(`等待整理（${queue.length}）`, `Organize Queue (${queue.length})`)}</button>
       </div>
       {tab === 'rules' && (
         <>
-          {rules.length === 0 && <div className="empty-state"><p>还没有规则。可以从模板开始，例如「合同/PI 自动归类」「无人机素材加标签」。</p></div>}
+          {rules.length === 0 && <div className="empty-state"><p>{bi('还没有规则。可以从模板开始，例如「合同/PI 自动归类」「无人机素材加标签」。', 'No rules configured yet. Start from a template or create one.')}</p></div>}
           {rules.map((r) => (
             <div key={r.id} className={`rule-item ${r.enabled ? '' : 'off'}`} data-testid="rule-item">
-              <label className="switch" title={r.enabled ? '点击停用' : '点击启用'}>
+              <label className="switch" title={r.enabled ? bi('点击停用', 'Click to disable') : bi('点击启用', 'Click to enable')}>
                 <input type="checkbox" checked={r.enabled} onChange={(e) => attempt(async () => { await api.setRuleEnabled(r.id, e.target.checked); await changed(); })} />
                 <span />
               </label>
               <div className="grow">
-                <div className="rule-name">{r.name}{!r.enabled && <span className="mini-badge">已停用</span>}</div>
+                <div className="rule-name">{r.name}{!r.enabled && <span className="mini-badge">{bi('已停用', 'Disabled')}</span>}</div>
                 <div className="rule-flow">
                   <span className="flow-step when">{triggerText(r.trigger, state)}</span>
                   <span className="flow-arrow">→</span>
-                  <span className="flow-step if">{r.conditions.length ? r.conditions.map((c) => conditionText(c, state)).join(r.match === 'all' ? ' 且 ' : ' 或 ') : '所有文件'}</span>
+                  <span className="flow-step if">{r.conditions.length ? r.conditions.map((c) => conditionText(c, state)).join(r.match === 'all' ? bi(' 且 ', ' AND ') : bi(' 或 ', ' OR ')) : bi('所有文件', 'All files')}</span>
                   <span className="flow-arrow">→</span>
-                  <span className="flow-step then">{r.actions.map((a) => actionText(a, state)).join('；')}</span>
+                  <span className="flow-step then">{r.actions.map((a) => actionText(a, state)).join('; ')}</span>
                 </div>
-                <div className="muted small">已执行 {r.runCount} 次{r.lastRunAt ? ` · 上次 ${fmtDate(r.lastRunAt, true)}` : ''}</div>
+                <div className="muted small">{bi(`已执行 ${r.runCount} 次`, `Ran ${r.runCount} time(s)`)}{r.lastRunAt ? ` · ${bi('上次', 'Last')} ${fmtDate(r.lastRunAt, true)}` : ''}</div>
               </div>
               <div className="rule-btns">
-                <button className="btn btn-sm" onClick={() => testRun(r)} data-testid="rule-dry"><Icon name="eye" size={14} /> 试运行</button>
-                <button className="btn btn-sm" onClick={() => setEdit(r)}>编辑</button>
-                <button className="btn btn-sm" onClick={async () => { if (await confirmDialog('删除规则', `删除规则「${r.name}」？已经做过的改动不受影响。`, '删除', true)) await attempt(async () => { await api.deleteRule(r.id); await changed(); }); }}>删除</button>
+                <button className="btn btn-sm" onClick={() => testRun(r)} data-testid="rule-dry"><Icon name="eye" size={14} /> {bi('试运行', 'Dry Run')}</button>
+                <button className="btn btn-sm" onClick={() => setEdit(r)}>{bi('编辑', 'Edit')}</button>
+                <button className="btn btn-sm" onClick={async () => { if (await confirmDialog(bi('删除规则', 'Delete Rule'), bi(`删除规则「${r.name}」？已经做过的改动不受影响。`, `Delete rule "${r.name}"? Past changes stay intact.`), bi('删除', 'Delete'), true)) await attempt(async () => { await api.deleteRule(r.id); await changed(); }); }}>{bi('删除', 'Delete')}</button>
               </div>
             </div>
           ))}
@@ -124,7 +129,7 @@ export function RulesView({ state, dataVersion, onChanged, onSelect, onOrganizeQ
       )}
       {tab === 'log' && (
         <table className="plan-table">
-          <thead><tr><th>时间</th><th>规则</th><th>触发</th><th>文件</th><th>改动</th><th /></tr></thead>
+          <thead><tr><th>{bi('时间', 'Time')}</th><th>{bi('规则', 'Rule')}</th><th>{bi('触发', 'Trigger')}</th><th>{bi('文件', 'Files')}</th><th>{bi('改动', 'Changes')}</th><th /></tr></thead>
           <tbody>
             {log.map((l) => (
               <tr key={l.id} data-testid="rule-log-row">
@@ -206,15 +211,16 @@ function DryRunModal({ state, dry, onClose, onApplied }: { state: AppState; dry:
 
 // ------------------------------------------------------------------ editor
 const COND_TYPES: [Condition['type'], string][] = [
-  ['name', '文件名'], ['folder', '所在文件夹/路径'], ['kind', '文件类型'], ['ext', '扩展名'], ['size', '大小'], ['date', '修改日期'], ['tag', '标签'], ['field', '字段值'], ['category', '类别'],
+  ['name', '文件名'], ['content', '文档正文/OCR'], ['folder', '所在文件夹/路径'], ['kind', '文件类型'], ['ext', '扩展名'], ['size', '大小'], ['date', '修改日期'], ['tag', '标签'], ['field', '字段值'], ['category', '类别'],
 ];
 const ACTION_TYPES: [Action['type'], string][] = [
-  ['setCategory', '设类别'], ['addTags', '加标签'], ['setField', '填字段'], ['addReminder', '加提醒'], ['organize', '排队整理（改名/移动）'],
+  ['setCategory', '设类别'], ['addTags', '加标签'], ['setField', '填字段'], ['extractFieldRegex', '从正文提取字段'], ['addReminder', '加提醒'], ['organize', '排队整理（改名/移动）'],
 ];
 
 function defaultCondition(t: Condition['type'], state: AppState): Condition {
   switch (t) {
     case 'name': return { type: 'name', op: 'contains', value: '' };
+    case 'content': return { type: 'content', op: 'contains', value: '' };
     case 'folder': return { type: 'folder', rootId: state.roots[0]?.id, pathContains: '' };
     case 'kind': return { type: 'kind', kinds: ['video'] };
     case 'ext': return { type: 'ext', exts: ['pdf'] };
@@ -231,6 +237,7 @@ function defaultAction(t: Action['type'], state: AppState): Action {
     case 'setCategory': return { type: 'setCategory', category: state.categories[0] ?? '' };
     case 'addTags': return { type: 'addTags', tags: [] };
     case 'setField': return { type: 'setField', fieldId: state.fields[0]?.id ?? 0, value: '' };
+    case 'extractFieldRegex': return { type: 'extractFieldRegex', fieldId: state.fields[0]?.id ?? 0, pattern: '' };
     case 'addReminder': return { type: 'addReminder', title: '{文件名} 到期', fieldId: dateField?.id, remindDays: [30, 7, 1] };
     case 'organize': return { type: 'organize', keepFolder: true, name: '' };
   }
@@ -266,6 +273,7 @@ function RuleEditor({ state, initial, onClose, onSaved, onTest }: { state: AppSt
           }} data-testid="rule-trigger">
             <option value="indexed">新文件收录时</option>
             <option value="changed">文件内容变化时</option>
+            <option value="contentIndexed">正文 / OCR 提取完成时</option>
             <option value="schedule" disabled={!dateFields.length}>按日期字段（每天检查）</option>
           </select>
           {r.trigger.type === 'schedule' && (
@@ -331,6 +339,15 @@ function ConditionParams({ c, state, onChange }: { c: Condition; state: AppState
             <option value="contains">包含</option><option value="notContains">不含</option><option value="regex">匹配正则</option>
           </select>
           <input className="input input-sm grow" value={c.value} onChange={(e) => onChange({ ...c, value: e.target.value })} placeholder={c.op === 'regex' ? '如 ^DJI_\\d+' : '多个词用 | 分开，如 合同|PI|contract'} data-testid="cond-value" />
+        </>
+      );
+    case 'content':
+      return (
+        <>
+          <select className="input input-sm" value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as any })}>
+            <option value="contains">正文包含</option><option value="notContains">正文不含</option><option value="regex">正文匹配正则</option>
+          </select>
+          <input className="input input-sm grow" value={c.value} onChange={(e) => onChange({ ...c, value: e.target.value })} placeholder={c.op === 'regex' ? '如 有效期至\\s*\\d{4}' : '多个词用 | 分开，如 合同|有效期至|发票'} />
         </>
       );
     case 'folder':
@@ -411,6 +428,13 @@ function ActionParams({ a, state, onChange }: { a: Action; state: AppState; onCh
         <>
           <select className="input input-sm" value={a.fieldId} onChange={(e) => onChange({ ...a, fieldId: Number(e.target.value), value: '' })}>{state.fields.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select>
           <input className="input input-sm grow" value={a.value} onChange={(e) => onChange({ ...a, value: e.target.value })} placeholder="值" />
+        </>
+      );
+    case 'extractFieldRegex':
+      return (
+        <>
+          <select className="input input-sm" value={a.fieldId} onChange={(e) => onChange({ ...a, fieldId: Number(e.target.value) })}>{state.fields.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select>
+          <input className="input input-sm mono grow" value={a.pattern} onChange={(e) => onChange({ ...a, pattern: e.target.value })} placeholder="正则（用括号捕获值），如 有效期至[:：\\s]*(\\d{4}-\\d{2}-\\d{2})" />
         </>
       );
     case 'addReminder': {

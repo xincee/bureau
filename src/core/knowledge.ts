@@ -469,3 +469,87 @@ export function relinkMissingSources(store: Store): number {
   store.touch();
   return rows.length;
 }
+
+export interface SourceDiff {
+  sourceId: number;
+  fileId: number;
+  fileName: string;
+  latestFileId: number | null;
+  latestFileName: string;
+  oldSnippet: string;
+  matchedPassage: string;
+  line: number | null;
+  changedNums: { old: string; now: string }[];
+  addedLines: string[];
+  removedLines: string[];
+  noText: boolean;
+}
+
+function diffTokens(s: string): string[] {
+  const out = new Set<string>();
+  const folded = foldForSearch(s).toLowerCase();
+  for (const m of folded.match(/[a-z0-9._-]+/g) ?? []) if (m.length >= 2) out.add(m);
+  for (const seg of folded.match(/[\u4e00-\u9fff]+/g) ?? []) {
+    if (seg.length === 1) out.add(seg);
+    for (let i = 0; i < seg.length - 1; i++) out.add(seg.slice(i, i + 2));
+  }
+  return [...out];
+}
+
+function numTokens(s: string): string[] {
+  return [...(foldForSearch(s).match(/\d+(?:[./:-]\d+)*(?:%|元|美元|天|日|USD|RMB)?/gi) ?? [])];
+}
+
+/** Locate the matching passage in updated file text for a stale source snippet and compute diff hints. */
+export function computeSourceDiff(
+  oldSnippet: string,
+  newText: string,
+  queryHint = '',
+): { matchedPassage: string; line: number | null; changedNums: { old: string; now: string }[]; addedLines: string[]; removedLines: string[] } {
+  const cleanNew = String(newText ?? '').replace(/\r\n/g, '\n').trim();
+  const cleanOld = String(oldSnippet ?? '').replace(/\r\n/g, '\n').trim();
+  if (!cleanNew) {
+    return { matchedPassage: '', line: null, changedNums: [], addedLines: [], removedLines: cleanOld ? cleanOld.split('\n').filter(Boolean) : [] };
+  }
+  const lines = cleanNew.split('\n');
+  const needle = diffTokens(cleanOld || queryHint);
+  let bestStart = 0;
+  let bestScore = -1;
+  const winSize = Math.min(4, Math.max(1, lines.length));
+  for (let i = 0; i <= Math.max(0, lines.length - winSize); i++) {
+    const chunk = lines.slice(i, i + winSize).join('\n');
+    const chunkLow = foldForSearch(chunk).toLowerCase();
+    let score = 0;
+    for (const tk of needle) if (chunkLow.includes(tk)) score += tk.length > 2 ? 2 : 1;
+    if (score > bestScore) {
+      bestScore = score;
+      bestStart = i;
+    }
+  }
+  const from = bestScore > 0 ? Math.max(0, bestStart - 1) : 0;
+  const to = bestScore > 0 ? Math.min(lines.length, bestStart + winSize + 1) : Math.min(lines.length, 6);
+  const matchedPassage = lines.slice(from, to).join('\n').trim();
+  const line = from + 1;
+
+  const oldNums = numTokens(cleanOld);
+  const newNums = numTokens(matchedPassage);
+  const changedNums: { old: string; now: string }[] = [];
+  const oldSet = new Set(oldNums);
+  const newSet = new Set(newNums);
+  const removedNums = oldNums.filter((x) => !newSet.has(x));
+  const addedNums = newNums.filter((x) => !oldSet.has(x));
+  const maxPairs = Math.min(6, Math.max(removedNums.length, addedNums.length));
+  for (let i = 0; i < maxPairs; i++) {
+    if (removedNums[i] || addedNums[i]) {
+      changedNums.push({ old: removedNums[i] ?? '—', now: addedNums[i] ?? '—' });
+    }
+  }
+
+  const oldLines = cleanOld.split('\n').map((l) => l.trim()).filter(Boolean);
+  const newLines = matchedPassage.split('\n').map((l) => l.trim()).filter(Boolean);
+  const oldLineSet = new Set(oldLines);
+  const newLineSet = new Set(newLines);
+  const removedLines = oldLines.filter((l) => !newLineSet.has(l));
+  const addedLines = newLines.filter((l) => !oldLineSet.has(l));
+  return { matchedPassage, line, changedNums, addedLines, removedLines };
+}

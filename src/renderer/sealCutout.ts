@@ -117,15 +117,52 @@ export async function processSealImage(
   return result;
 }
 
-/** Composite visual seals onto a raster image file (PNG/JPG/WebP) in full resolution. */
+/** Render a repeating diagonal CJK/EN anti-misuse watermark PNG overlay. */
+export function renderWatermarkPng(rawText: string, width = 1240, height = 1754): string {
+  const text = String(rawText ?? '').trim().slice(0, 80);
+  if (!text) return '';
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, width, height);
+  const ink =
+    typeof document !== 'undefined'
+      ? getComputedStyle(document.documentElement).getPropertyValue('--danger').trim() || 'crimson'
+      : 'crimson';
+  ctx.fillStyle = ink;
+  ctx.font = '600 30px "Microsoft YaHei UI", "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.save();
+  ctx.translate(width / 2, height / 2);
+  ctx.rotate((-32 * Math.PI) / 180);
+  const stepX = Math.max(360, Math.round(text.length * 24 + 90));
+  const stepY = 230;
+  for (let y = -height; y <= height; y += stepY) {
+    for (let x = -width; x <= width; x += stepX) {
+      ctx.fillText(text, x + ((Math.round(y / stepY) % 2) * stepX) / 2, y);
+    }
+  }
+  ctx.restore();
+  return c.toDataURL('image/png');
+}
+
+/** Composite visual seals (supporting multiple seals + optional watermark) onto a raster image file. */
 export async function compositeImageWithStamps(
   imgSrc: string,
   sealDataUrl: string,
-  placements: { xRatio: number; yRatio: number; widthMm: number; rotationDeg?: number; opacity?: number; dateStamp?: string }[],
+  placements: { xRatio: number; yRatio: number; widthMm: number; rotationDeg?: number; opacity?: number; dateStamp?: string; sealImage?: string }[],
   nominalWidthMm = 210,
+  watermarkDataUrl?: string,
 ): Promise<string> {
   if (!placements.length) throw new Error('请至少在图片上放置一枚印章');
-  const [baseImg, sealImg] = await Promise.all([loadImageElement(imgSrc), loadImageElement(sealDataUrl)]);
+  const uniqueUrls = [...new Set([sealDataUrl, ...placements.map((p) => p.sealImage).filter((x): x is string => Boolean(x))])];
+  const [baseImg, ...sealImgs] = await Promise.all([loadImageElement(imgSrc), ...uniqueUrls.map((u) => loadImageElement(u))]);
+  const sealMap = new Map<string, HTMLImageElement>();
+  uniqueUrls.forEach((u, idx) => sealMap.set(u, sealImgs[idx]));
+
   const w = baseImg.naturalWidth || baseImg.width;
   const h = baseImg.naturalHeight || baseImg.height;
   const c = document.createElement('canvas');
@@ -134,8 +171,17 @@ export async function compositeImageWithStamps(
   const ctx = c.getContext('2d')!;
   ctx.drawImage(baseImg, 0, 0, w, h);
 
-  const sealAspect = (sealImg.naturalHeight || sealImg.height) / Math.max(1, sealImg.naturalWidth || sealImg.width);
+  if (watermarkDataUrl) {
+    const wmImg = await loadImageElement(watermarkDataUrl);
+    ctx.save();
+    ctx.globalAlpha = 0.24;
+    ctx.drawImage(wmImg, 0, 0, w, h);
+    ctx.restore();
+  }
+
   for (const pl of placements) {
+    const sealImg = sealMap.get(pl.sealImage || sealDataUrl) ?? sealImgs[0];
+    const sealAspect = (sealImg.naturalHeight || sealImg.height) / Math.max(1, sealImg.naturalWidth || sealImg.width);
     const sw = clamp((Number(pl.widthMm) || 42) / nominalWidthMm, 0.06, 0.75) * w;
     const sh = sw * sealAspect;
     const cx = clamp(Number(pl.xRatio), 0, 1) * w;

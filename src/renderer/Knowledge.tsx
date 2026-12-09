@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api, fmtDate, type AiAnswer, type AppState, type AskResult, type ContextItem, type DraftResult, type DraftScope, type DraftScopeInfo, type FileRow, type KbEntry, type KbListResult, type KbOwner, type KbPrefill, type KbSort, type KbSource } from './api';
+import { api, fmtDate, type AiAnswer, type AppState, type AskResult, type ContextItem, type DraftResult, type DraftScope, type DraftScopeInfo, type FileRow, type KbEntry, type KbListResult, type KbOwner, type KbPrefill, type KbSort, type KbSource, type ReconcileProposal, type SourceDiff } from './api';
 import { setDragKb } from './dnd';
 import { KB_OWNERS, OWNER_LABEL, UNTYPED_LABEL } from '../core/knowledge';
 import { answerPlain, parseAnswer, type MdInline } from '../core/kbmark';
 import { attempt, confirmDialog, Icon, Modal, promptDialog, toast } from './ui';
+import { useLocale } from './i18n';
 
 export const NOT_FOUND = '资料里没有找到';
 export type KbTab = 'entries' | 'ask' | 'drafts';
@@ -139,7 +140,24 @@ function SourceCard({ s, n, flash, act, onUseLatest }: { s: KbSource; n: number;
 
 // ------------------------------------------------------------------------------------------------ page
 
-export function KnowledgeView({ state, dataVersion, focus, onChanged, act }: { state: AppState; dataVersion: number; focus: KbFocus; onChanged: () => void; act: KbActions }) {
+export function KnowledgeView({
+  state,
+  dataVersion,
+  focus,
+  onChanged,
+  act,
+  privacyMode = false,
+  onExitPrivacy,
+}: {
+  state: AppState;
+  dataVersion: number;
+  focus: KbFocus;
+  onChanged: () => void;
+  act: KbActions;
+  privacyMode?: boolean;
+  onExitPrivacy?: () => void;
+}) {
+  const { bi } = useLocale();
   const [tab, setTab] = useState<KbTab>(focus.tab ?? 'entries');
   const [f, setF] = useState<{ q: string; type: string; owner: '' | KbOwner; state: '' | 'stale' | 'missing' | 'attention'; tag: string; sort: KbSort }>({ q: '', type: '', owner: '', state: focus.state ?? '', tag: '', sort: 'updated_desc' });
   const [data, setData] = useState<KbListResult | null>(null);
@@ -172,7 +190,10 @@ export function KnowledgeView({ state, dataVersion, focus, onChanged, act }: { s
     return () => clearTimeout(t);
   }, [f, dataVersion]);
 
-  const entries = data?.entries ?? [];
+  const entries = useMemo(() => {
+    const raw = data?.entries ?? [];
+    return privacyMode ? raw.filter((e) => e.owner !== 'personal') : raw;
+  }, [data?.entries, privacyMode]);
   const counts = data?.counts ?? state.kb;
   const types = data?.types ?? state.kbTypes;
   const sel = entries.find((e) => e.id === selId) ?? entries[0] ?? null;
@@ -183,21 +204,28 @@ export function KnowledgeView({ state, dataVersion, focus, onChanged, act }: { s
     <div className="page kb" data-testid="kb-page">
       <div className="kb-head">
         <div>
-          <h2>知识库</h2>
-          <p className="muted">文件只说明东西放在哪；知识库记的是「这件事怎么干」。每条知识都写明出处文件，出处变了会提醒你核对。</p>
+          <h2>{bi('知识库', 'Knowledge Base')}</h2>
+          <p className="muted small">{bi('带原文出处的流程知识 · 出处变更自动提醒', 'Source-cited workflows with automatic staleness alerts')}</p>
         </div>
         <div className="spacer" />
-        <button className="btn" onClick={() => act.aiDraft({})} data-testid="kb-ai-draft" title="让 AI 读选定的文件，起草知识条目；草稿先进「待确认」">
-          <Icon name="wand" size={15} /> AI 起草{!state.ai.ready && <span className="kb-off">未开启</span>}
+        <button className="btn" onClick={() => act.aiDraft({})} data-testid="kb-ai-draft" title={bi('让 AI 读选定的文件，起草知识条目；草稿先进「待确认」', 'Draft entries from files using AI into Drafts for review')}>
+          <Icon name="wand" size={15} /> {bi('AI 起草', 'AI Draft')}{!state.ai.ready && <span className="kb-off">{bi('未开启', 'Off')}</span>}
         </button>
-        <button className="btn" onClick={() => setExporting(true)} data-testid="kb-export"><Icon name="open" size={15} /> 导出岗位手册</button>
-        <button className="btn btn-primary" onClick={() => act.edit({})} data-testid="kb-new"><Icon name="plus" size={15} /> 新建知识</button>
+        <button className="btn" onClick={() => setExporting(true)} data-testid="kb-export"><Icon name="open" size={15} /> {bi('导出岗位手册', 'Export Handbook')}</button>
+        <button className="btn btn-primary" onClick={() => act.edit({})} data-testid="kb-new"><Icon name="plus" size={15} /> {bi('新建知识', 'New Entry')}</button>
       </div>
 
+      {privacyMode && (
+        <div className="kb-banner slim" data-testid="kb-privacy-banner">
+          <span><Icon name="eye" size={13} /> {bi('投屏保护模式已开启：已自动隐藏归属为「个人」的知识条目。', 'Screen-Share Privacy Mode active: Personal knowledge entries are hidden.')}</span>
+          {onExitPrivacy && <button type="button" className="btn btn-xs" onClick={onExitPrivacy}>{bi('退出保护', 'Exit Privacy')}</button>}
+        </div>
+      )}
+
       <div className="tabs kb-tabs">
-        <button className={tab === 'entries' ? 'on' : ''} onClick={() => setTab('entries')} data-testid="kb-tab-entries">条目<span className="kb-count">{counts.total}</span></button>
-        <button className={tab === 'ask' ? 'on' : ''} onClick={() => setTab('ask')} data-testid="kb-tab-ask">问答</button>
-        <button className={tab === 'drafts' ? 'on' : ''} onClick={() => setTab('drafts')} data-testid="kb-tab-drafts">待确认{counts.drafts > 0 && <span className="kb-count hot">{counts.drafts}</span>}</button>
+        <button className={tab === 'entries' ? 'on' : ''} onClick={() => setTab('entries')} data-testid="kb-tab-entries">{bi('条目', 'Entries')}<span className="kb-count">{counts.total}</span></button>
+        <button className={tab === 'ask' ? 'on' : ''} onClick={() => setTab('ask')} data-testid="kb-tab-ask">{bi('问答', 'Ask Q&A')}</button>
+        <button className={tab === 'drafts' ? 'on' : ''} onClick={() => setTab('drafts')} data-testid="kb-tab-drafts">{bi('待确认', 'Drafts')}{counts.drafts > 0 && <span className="kb-count hot">{counts.drafts}</span>}</button>
       </div>
 
       {tab === 'entries' && (
@@ -205,44 +233,50 @@ export function KnowledgeView({ state, dataVersion, focus, onChanged, act }: { s
           <div className="kb-filters">
             <div className="search small-search kb-search">
               <Icon name="search" size={14} />
-              <input placeholder="搜问题、回答、标签、出处文件名…" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} data-testid="kb-search" />
+              <input placeholder={bi('搜问题、回答、标签、出处文件名…', 'Search questions, answers, tags, or cited files…')} value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} data-testid="kb-search" />
               {f.q && <button className="icon-btn" onClick={() => setF({ ...f, q: '' })}><Icon name="x" size={13} /></button>}
             </div>
             <select className="input input-sm" value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })} data-testid="kb-filter-type">
-              <option value="">全部类型</option>
+              <option value="">{bi('全部类型', 'All Types')}</option>
               {types.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
             <select className="input input-sm" value={f.owner} onChange={(e) => setF({ ...f, owner: e.target.value as '' | KbOwner })} data-testid="kb-filter-owner">
-              <option value="">全部归属</option>
-              {KB_OWNERS.map((o) => <option key={o} value={o}>归属：{OWNER_LABEL[o]}</option>)}
+              <option value="">{bi('全部归属', 'All Owners')}</option>
+              {KB_OWNERS.filter((o) => !privacyMode || o !== 'personal').map((o) => <option key={o} value={o}>{bi('归属：', 'Owner: ')}{OWNER_LABEL[o]}</option>)}
             </select>
             <select className="input input-sm" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value as typeof f.state })} data-testid="kb-filter-state">
-              <option value="">全部状态</option>
-              <option value="stale">可能过期（{counts.stale}）</option>
-              <option value="missing">出处缺失（{counts.missing}）</option>
+              <option value="">{bi('全部状态', 'All States')}</option>
+              <option value="stale">{bi(`可能过期（${counts.stale}）`, `Stale (${counts.stale})`)}</option>
+              <option value="missing">{bi(`出处缺失（${counts.missing}）`, `Missing Source (${counts.missing})`)}</option>
             </select>
             <select className="input input-sm" value={f.tag} onChange={(e) => setF({ ...f, tag: e.target.value })} data-testid="kb-filter-tag">
-              <option value="">全部标签</option>
+              <option value="">{bi('全部标签', 'All Tags')}</option>
               {usedTags.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
             <div className="spacer" />
-            {filtered && <button className="link" onClick={() => setF({ ...f, q: '', type: '', owner: '', state: '', tag: '' })}>清除筛选</button>}
+            {filtered && <button className="link" onClick={() => setF({ ...f, q: '', type: '', owner: '', state: '', tag: '' })}>{bi('清除筛选', 'Clear Filters')}</button>}
             <select className="input input-sm" value={f.sort} onChange={(e) => setF({ ...f, sort: e.target.value as KbSort })} data-testid="kb-sort">
-              {SORTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              {SORTS.map(([k, v]) => <option key={k} value={k}>{bi(v, k === 'updated_desc' ? 'Recently Updated' : k === 'created_desc' ? 'Newest First' : k === 'created_asc' ? 'Oldest First' : 'By Title')}</option>)}
             </select>
           </div>
           {counts.attention > 0 && !f.state && (
             <div className="kb-banner slim" data-testid="kb-attention">
-              有 {counts.stale} 条知识可能过期{counts.missing ? `、${counts.missing} 条出处缺失` : ''}：出处文件在引用之后有变化。
-              <button className="link" onClick={() => setF({ ...f, state: counts.stale ? 'stale' : 'missing' })}>只看这些</button>
+              {bi(
+                `有 ${counts.stale} 条知识可能过期${counts.missing ? `、${counts.missing} 条出处缺失` : ''}：出处文件在引用之后有变化。`,
+                `${counts.stale} stale entry(s)${counts.missing ? `, ${counts.missing} missing source(s)` : ''} detected after cited file updates.`,
+              )}
+              <button className="link" onClick={() => setF({ ...f, state: counts.stale ? 'stale' : 'missing' })}>{bi('只看这些', 'Filter Affected')}</button>
             </div>
           )}
-          {!data ? <div className="muted">加载中…</div> : entries.length === 0 ? (
+          {!data ? <div className="muted">{bi('加载中…', 'Loading…')}</div> : entries.length === 0 ? (
             <div className="empty-state" data-testid="kb-empty">
-              {filtered ? <p>没有符合条件的知识条目，换个关键词或清除筛选试试。</p> : (
+              {filtered ? <p>{bi('没有符合条件的知识条目，换个关键词或清除筛选试试。', 'No matching knowledge entries found.')}</p> : (
                 <>
-                  <h3>知识库还是空的</h3>
-                  <p>把「这件事怎么干、找谁、注意什么」写成一问一答，并指明出自哪个文件。<br />可以点右上角「新建知识」，也可以在任意文件的详情里点「从此文件新建知识」。</p>
+                  <h3>{bi('知识库还是空的', 'Knowledge Base is Empty')}</h3>
+                  <p>{bi(
+                    <>把「这件事怎么干、找谁、注意什么」写成一问一答，并指明出自哪个文件。<br />可以点右上角「新建知识」，也可以在任意文件的详情里点「从此文件新建知识」。</>,
+                    <>Capture recurring how-tos as Q&amp;A cards linked directly to source files.<br />Click New Entry above, or create one straight from any file inspector.</>,
+                  )}</p>
                 </>
               )}
             </div>
@@ -264,7 +298,7 @@ export function KnowledgeView({ state, dataVersion, focus, onChanged, act }: { s
                   </div>
                 ))}
               </div>
-              {sel && <EntryView key={sel.id} e={sel} act={act} onChanged={onChanged} />}
+              {sel && <EntryView key={sel.id} e={sel} act={act} aiReady={state.ai.ready} onChanged={onChanged} />}
             </div>
           )}
         </>
@@ -276,9 +310,17 @@ export function KnowledgeView({ state, dataVersion, focus, onChanged, act }: { s
   );
 }
 
-export function EntryView({ e, act, onChanged, dataVersion = 0 }: { e: KbEntry; act: KbActions; onChanged: () => void; dataVersion?: number }) {
+export function EntryView({ e, act, onChanged, dataVersion = 0, aiReady = false }: { e: KbEntry; act: KbActions; onChanged: () => void; dataVersion?: number; aiReady?: boolean }) {
   const [flash, setFlash] = useState<number | null>(null);
   const [boards, setBoards] = useState<{ id: number; name: string; status: string; itemId: string }[]>([]);
+  const [diffs, setDiffs] = useState<SourceDiff[] | null>(null);
+  const [diffBusy, setDiffBusy] = useState(false);
+  const [reconcile, setReconcile] = useState<ReconcileProposal | null>(null);
+  const [recBusy, setRecBusy] = useState(false);
+  useEffect(() => {
+    setDiffs(null);
+    setReconcile(null);
+  }, [e.id, e.updatedAt]);
   useEffect(() => {
     let live = true;
     void api.projectsForEntry(e.id).then((r) => live && setBoards(r), () => undefined);
@@ -295,6 +337,54 @@ export function EntryView({ e, act, onChanged, dataVersion = 0 }: { e: KbEntry; 
     if (!(await confirmDialog('删除这条知识', <>删除「{e.question}」？只删这条知识本身，出处文件不受影响。{boards.length > 0 && <><br />它在 {boards.length} 个项目的画布上有卡片，卡片会留着并标明「这条知识已删除」。</>}</>, '删除', true))) return;
     await attempt(() => api.kbDelete(e.id), '已删除');
     onChanged();
+  };
+  const toggleDiff = async () => {
+    if (diffs) return setDiffs(null);
+    setDiffBusy(true);
+    const r = await attempt(() => api.kbSourceDiff(e.id));
+    setDiffBusy(false);
+    if (r) setDiffs(r);
+  };
+  const runReconcile = async () => {
+    setRecBusy(true);
+    if (!diffs) {
+      const d = await attempt(() => api.kbSourceDiff(e.id));
+      if (d) setDiffs(d);
+    }
+    const r = await attempt(() => api.kbAiReconcile(e.id));
+    setRecBusy(false);
+    if (r) setReconcile(r);
+  };
+  const applyReconcile = async () => {
+    if (!reconcile) return;
+    const ok = await attempt(async () => {
+      const updatedSources = e.sources.map((s, idx) => {
+        const nextFileId = s.latest?.id ?? s.fileId;
+        const patch = reconcile.updatedSnippets.find((u) => u.sourceIndex === idx + 1);
+        return {
+          ...(nextFileId === s.fileId ? { id: s.id } : {}),
+          fileId: nextFileId,
+          snippet: patch?.snippet ?? s.snippet,
+          location: patch?.location || s.location,
+        };
+      });
+      await api.kbSave({
+        id: e.id,
+        question: e.question,
+        answer: reconcile.updatedAnswer || e.answer,
+        type: e.type,
+        owner: e.owner,
+        tags: e.tags,
+        sources: updatedSources,
+        restamp: true,
+      });
+      return true;
+    }, '已采纳 AI 修订并更新出处印记');
+    if (ok) {
+      setReconcile(null);
+      setDiffs(null);
+      onChanged();
+    }
   };
   const canConfirm = e.sources.some((s) => s.state === 'changed' || s.state === 'newer');
   return (
@@ -313,10 +403,64 @@ export function EntryView({ e, act, onChanged, dataVersion = 0 }: { e: KbEntry; 
       {e.stale && (
         <div className="kb-banner" data-testid="kb-stale-banner">
           <b>可能过期</b>：出处文件在你引用之后有变化，这条知识可能已经不对了。请对照现在的文件看一遍。
-          <div className="row gap" style={{ marginTop: 6 }}>
+          <div className="row gap wrap" style={{ marginTop: 6 }}>
+            {canConfirm && (
+              <button className="btn btn-sm" onClick={() => void toggleDiff()} disabled={diffBusy} data-testid="kb-stale-diff">
+                <Icon name="eye" size={14} /> {diffBusy ? '比对中…' : diffs ? '收起原文对照' : '新旧原文对照'}
+              </button>
+            )}
+            {canConfirm && aiReady && (
+              <button className="btn btn-sm" onClick={() => void runReconcile()} disabled={recBusy} data-testid="kb-ai-reconcile">
+                <Icon name="wand" size={14} /> {recBusy ? '生成修订中…' : 'AI 生成修订稿'}
+              </button>
+            )}
             {canConfirm && <button className="btn btn-sm btn-accent" onClick={() => attempt(async () => { await api.kbConfirm(e.id); onChanged(); }, '已确认，不再提示（出处再变时会重新提醒）')} data-testid="kb-confirm"><Icon name="check" size={14} /> 确认仍然有效</button>}
             <button className="btn btn-sm" onClick={() => act.edit({ entry: e })}>去修改</button>
           </div>
+          {diffs && diffs.length > 0 && (
+            <div className="kb-diff-panel" data-testid="kb-diff-panel">
+              {diffs.map((d) => (
+                <div key={d.sourceId} className="kb-diff-item">
+                  <div className="row between center gap">
+                    <b>{d.latestFileName || d.fileName}{d.line ? `（约第 ${d.line} 行）` : ''}</b>
+                    {d.changedNums.length > 0 && (
+                      <div className="row gap wrap">
+                        {d.changedNums.map((cn, idx) => (
+                          <span key={idx} className="kb-diff-num">{cn.old} → {cn.now}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {d.noText ? (
+                    <div className="muted small">最新文件尚未提取正文，请在 设置 → 文件夹 开启文字搜索并扫描。</div>
+                  ) : (
+                    <div className="kb-diff-cols">
+                      <div className="kb-diff-col del">
+                        <div className="kb-diff-col-head">原摘录（引用时）</div>
+                        <pre>{d.oldSnippet || '（原条目未摘录段落）'}</pre>
+                      </div>
+                      <div className="kb-diff-col add">
+                        <div className="kb-diff-col-head">最新版对应段落</div>
+                        <pre>{d.matchedPassage}</pre>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {reconcile && (
+            <div className="kb-reconcile-preview" data-testid="kb-reconcile-preview">
+              <div className="row between center gap">
+                <b>AI 修订建议：{reconcile.changedSummary}</b>
+                <div className="row gap">
+                  <button type="button" className="btn btn-xs btn-primary" onClick={() => void applyReconcile()} data-testid="kb-apply-reconcile">采纳修订并更新出处</button>
+                  <button type="button" className="btn btn-xs" onClick={() => setReconcile(null)}>放弃</button>
+                </div>
+              </div>
+              {reconcile.updatedAnswer && <div className="kb-reconcile-ans">{reconcile.updatedAnswer}</div>}
+            </div>
+          )}
         </div>
       )}
       {e.missing && (

@@ -43,6 +43,12 @@ const EXACT: Record<string, string> = {
   // sidebar sections
   未整理完: 'UNFINISHED',
   工作台: 'WORKBENCH',
+  工作台总览: 'WORKBENCH',
+  知识与协作: 'KNOWLEDGE',
+  行政与运营: 'OPERATIONS',
+  整理与工具: 'TOOLS',
+  文件分类: 'CATEGORIES',
+  文件夹与收藏: 'FOLDERS',
   分类: 'CATEGORIES',
   整理: 'ORGANIZE',
   智能文件夹: 'SMART FOLDERS',
@@ -73,6 +79,10 @@ const EXACT: Record<string, string> = {
   快速整理模式的字母键: 'HOTKEYS',
   // settings sections
   界面主题: 'THEME',
+  界面语言: 'LANGUAGE',
+  外观与语言: 'APPEARANCE',
+  桌面入口与快捷键: 'DESKTOP ENTRY',
+  后续版本计划: 'ROADMAP',
   关联的文件夹: 'FOLDERS',
   自动分类规则: 'AUTO SORT',
   自定义字段: 'FIELDS',

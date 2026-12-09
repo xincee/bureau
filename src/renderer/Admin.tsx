@@ -1,17 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS,
-  ADMIN_SOCIAL_STATUS_LABEL, api, fmtDate, formatAdminLogAction, today,
+  ADMIN_SOCIAL_STATUS_LABEL, SAMPLE_STATUS_LABEL, api, fmtDate, formatAdminLogAction, today,
   type AdminItem, type AdminItemInput, type AdminLog, type AdminPhone, type AdminPhoneInput,
-  type AdminPhoneStatus, type AdminSocialAccountInput, type AppState, type PersonHandover,
+  type AdminPhoneStatus, type AdminSocialAccountInput, type AppState, type CounterpartyDossier,
+  type NewPublishRecord, type PersonHandover, type SampleStatus,
 } from './api';
 import {
   AdjustModal, BatchCheckoutModal, CabinetSealModal, CheckoutModal, ItemModal,
   PhoneModal, RestockModal, ReturnModal, SocialAccountModal,
 } from './AdminModals';
+import { PublishModal } from './Social';
 import { attempt, confirmDialog, Icon, toast } from './ui';
+import { useLocale } from './i18n';
 
-type AdminTab = 'phones' | 'seals' | 'items' | 'handover';
+type AdminTab = 'phones' | 'seals' | 'items' | 'counterparties' | 'handover';
 
 function expireDaysLeft(expireDate: string, todayStr: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(expireDate)) return null;
@@ -38,6 +41,7 @@ export function AdminView({
   onOpenSealStudio: (sealId?: number) => void;
   onChanged: () => void;
 }) {
+  const { bi } = useLocale();
   const [tab, setTab] = useState<AdminTab>('phones');
 
   // Phones & nested social accounts
@@ -56,6 +60,8 @@ export function AdminView({
   const [itemMode, setItemMode] = useState('');
   const [onlyLow, setOnlyLow] = useState(false);
   const [onlyOpenLoans, setOnlyOpenLoans] = useState(false);
+  const [logQ, setLogQ] = useState('');
+  const [onlySamples, setOnlySamples] = useState(false);
   const [sealQ, setSealQ] = useState('');
   const [sealFilterId, setSealFilterId] = useState(0);
 
@@ -67,6 +73,12 @@ export function AdminView({
   const [adjustTarget, setAdjustTarget] = useState<AdminItem | null>(null);
   const [cabinetSealTarget, setCabinetSealTarget] = useState<AdminItem | null>(null);
   const [batchCheckoutOpen, setBatchCheckoutOpen] = useState(false);
+  const [verifyRes, setVerifyRes] = useState<{ fileName: string; sha256: string; matches: AdminLog[] } | null>(null);
+  const [publishDraft, setPublishDraft] = useState<(NewPublishRecord & { fileName?: string }) | null>(null);
+
+  // Counterparty dossiers
+  const [cpQ, setCpQ] = useState('');
+  const [dossiers, setDossiers] = useState<CounterpartyDossier[]>([]);
 
   // Handover
   const [people, setPeople] = useState<string[]>([]);
@@ -107,6 +119,17 @@ export function AdminView({
     };
   }, [tab, person, dataVersion, phones, allItems, allLogs]);
 
+  useEffect(() => {
+    if (tab !== 'counterparties') return;
+    let alive = true;
+    void api.adminCounterparties(cpQ).then((res) => {
+      if (alive) setDossiers(res);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [tab, cpQ, dataVersion, allLogs]);
+
   const refreshAfterMutation = async () => {
     await loadAll();
     onChanged();
@@ -129,7 +152,21 @@ export function AdminView({
     return list;
   }, [allItems, itemCat, itemMode, onlyLow, itemQ]);
 
-  const logs = useMemo(() => (onlyOpenLoans ? allLogs.filter((l) => l.action === 'checkout' && l.itemMode === 'reusable' && l.remainingQty > 0) : allLogs), [allLogs, onlyOpenLoans]);
+  const logs = useMemo(() => {
+    let out = allLogs;
+    if (onlyOpenLoans) out = out.filter((l) => l.action === 'checkout' && l.itemMode === 'reusable' && l.remainingQty > 0);
+    if (onlySamples) out = out.filter((l) => Boolean(l.counterparty || l.trackingNo || l.sampleStatus));
+    const q = logQ.trim().toLowerCase();
+    if (q) {
+      out = out.filter((l) =>
+        [l.counterparty, l.trackingNo, l.person, l.purpose, l.note, l.itemName, l.itemCode, l.fileName]
+          .join(' ')
+          .toLowerCase()
+          .includes(q),
+      );
+    }
+    return out;
+  }, [allLogs, onlyOpenLoans, onlySamples, logQ]);
 
   const allSealItems = useMemo(() => allItems.filter((x) => x.category === '证件印章'), [allItems]);
 
@@ -144,7 +181,10 @@ export function AdminView({
     [allLogs, sealFilterId],
   );
 
-  const exportCsv = (kind: 'seals' | 'items', opts: { itemId?: number } = {}) =>
+  const exportCsv = (
+    kind: 'seals' | 'items' | 'phones',
+    opts: { itemId?: number; q?: string; status?: string; platform?: string; holder?: string } = {},
+  ) =>
     attempt(async () => {
       const res = await api.adminSaveCsv(kind, opts);
       if (res) toast(`已导出 ${res.rows} 条记录到 ${res.file}`, 'ok');
@@ -184,75 +224,85 @@ export function AdminView({
     <div className="page v5-admin" data-testid="admin">
       <div className="row between center wrap gap">
         <div>
-          <h2>行政台账</h2>
-          <p className="muted">统一登记公司公章用印（支持软件内盖章）、物料借还盘点、工作手机号与名下社媒账号，按人交接一目了然。</p>
+          <h2>{bi('行政台账', 'Admin Registry')}</h2>
+          <p className="muted small">{bi('公章用印、物料借还与工作号矩阵', 'Seals & stamping, supplies ledger, work SIMs & social accounts')}</p>
         </div>
         <div className="seg seg-text">
           <button className={tab === 'phones' ? 'on' : ''} onClick={() => setTab('phones')} data-testid="admin-tab-phones">
-            手机号与社媒 ({state.admin.phoneCount})
+            {bi('手机号与社媒', 'Phones & Social')} ({state.admin.phoneCount})
           </button>
           <button className={tab === 'seals' ? 'on' : ''} onClick={() => setTab('seals')} data-testid="admin-tab-seals">
-            公章与用印 ({state.admin.sealCount})
+            {bi('公章与用印', 'Seals & Stamping')} ({state.admin.sealCount})
           </button>
           <button className={tab === 'items' ? 'on' : ''} onClick={() => setTab('items')} data-testid="admin-tab-items">
-            物料登记与领用 ({state.admin.itemCount})
+            {bi('物料登记与领用', 'Supplies & Assets')} ({state.admin.itemCount})
+          </button>
+          <button className={tab === 'counterparties' ? 'on' : ''} onClick={() => setTab('counterparties')} data-testid="admin-tab-counterparties">
+            {bi('客户/达人往来', 'Counterparties')}
           </button>
           <button className={tab === 'handover' ? 'on' : ''} onClick={() => setTab('handover')} data-testid="admin-tab-handover">
-            按人交接清单
+            {bi('按人交接清单', 'Handover')}
           </button>
         </div>
       </div>
 
       <div className="v5-admin-kpis">
         <div className="v5-stat-card">
-          <span className="muted small">在用工作手机号</span>
-          <b data-testid="admin-kpi-phones">{state.admin.phoneCount} 张</b>
+          <span className="muted small">{bi('在用工作手机号', 'Work SIM Cards')}</span>
+          <b data-testid="admin-kpi-phones">{bi(`${state.admin.phoneCount} 张`, `${state.admin.phoneCount} SIMs`)}</b>
         </div>
         <div className="v5-stat-card">
-          <span className="muted small">手机号下社媒账号</span>
-          <b data-testid="admin-kpi-social">{state.admin.socialCount} 个</b>
+          <span className="muted small">{bi('手机号下社媒账号', 'Bound Social Accounts')}</span>
+          <b data-testid="admin-kpi-social">{bi(`${state.admin.socialCount} 个`, `${state.admin.socialCount} Accounts`)}</b>
         </div>
         <div className="v5-stat-card">
-          <span className="muted small">登记物料 / 印章（用印 {state.admin.sealUsageCount} 次）</span>
-          <b data-testid="admin-kpi-items">{state.admin.itemCount} 项 · {state.admin.sealCount} 枚印章</b>
+          <span className="muted small">{bi(`登记物料 / 印章（用印 ${state.admin.sealUsageCount} 次）`, `Items / Seals (${state.admin.sealUsageCount} uses)`)}</span>
+          <b data-testid="admin-kpi-items">{bi(`${state.admin.itemCount} 项 · ${state.admin.sealCount} 枚印章`, `${state.admin.itemCount} Items · ${state.admin.sealCount} Seals`)}</b>
         </div>
         <div className={`v5-stat-card ${(state.admin.openLoanCount + state.admin.lowStockCount) > 0 ? 'has-warn' : ''}`}>
-          <span className="muted small">待归还借用 / 库存预警</span>
-          <b data-testid="admin-kpi-alerts">{state.admin.openLoanCount} 笔借出 · {state.admin.lowStockCount} 项预警</b>
+          <span className="muted small">{bi('待归还借用 / 库存预警', 'Open Loans / Low Stock')}</span>
+          <b data-testid="admin-kpi-alerts">{bi(`${state.admin.openLoanCount} 笔借出 · ${state.admin.lowStockCount} 项预警`, `${state.admin.openLoanCount} Loan(s) · ${state.admin.lowStockCount} Low`)}</b>
         </div>
       </div>
 
       {tab === 'phones' ? (
         <div className="v5-admin-section" data-testid="admin-phones-pane">
           <div className="v5-admin-toolbar">
-            <input className="input input-sm" value={phoneQ} onChange={(e) => setPhoneQ(e.target.value)} placeholder="搜手机号、别名、保管人、社媒账号或品牌…" data-testid="admin-phone-q" />
+            <input className="input input-sm" value={phoneQ} onChange={(e) => setPhoneQ(e.target.value)} placeholder={bi('搜手机号、别名、保管人、社媒账号或品牌…', 'Search phone, label, holder, or social handle…')} data-testid="admin-phone-q" />
             <select className="input input-sm" value={phonePlatform} onChange={(e) => setPhonePlatform(e.target.value)}>
-              <option value="">全部社媒平台</option>
+              <option value="">{bi('全部社媒平台', 'All Platforms')}</option>
               {allPlatforms.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
             <select className="input input-sm" value={phoneStatus} onChange={(e) => setPhoneStatus(e.target.value)}>
-              <option value="">全部卡状态</option>
+              <option value="">{bi('全部卡状态', 'All Statuses')}</option>
               {(Object.keys(ADMIN_PHONE_STATUS_LABEL) as AdminPhoneStatus[]).map((k) => (
                 <option key={k} value={k}>{ADMIN_PHONE_STATUS_LABEL[k]}</option>
               ))}
             </select>
             <div className="spacer" />
             <button
+              className="btn"
+              onClick={() => exportCsv('phones', { q: phoneQ, platform: phonePlatform, status: phoneStatus })}
+              data-testid="admin-phones-csv"
+            >
+              <Icon name="share" size={14} /> {bi('导出 CSV', 'Export CSV')}
+            </button>
+            <button
               className="btn btn-primary"
               onClick={() => setEditPhone({ phoneNumber: '', label: '', carrier: '中国移动', region: '中国大陆', status: 'active' })}
               data-testid="admin-phone-new"
             >
-              <Icon name="plus" size={14} /> 登记工作手机号
+              <Icon name="plus" size={14} /> {bi('登记工作手机号', 'Register Work SIM')}
             </button>
           </div>
 
           {!phones.length ? (
             <div className="empty-state">
               <Icon name="phone" size={32} />
-              <h3>还没有登记工作手机号</h3>
-              <p>每张工作手机卡下都可以直接挂多个 TikTok / Instagram / 微信 / 小红书 等社媒账号，并关联插卡的实体工作手机。</p>
+              <h3>{bi('还没有登记工作手机号', 'No Work SIMs Registered')}</h3>
+              <p>{bi('每张工作手机卡下都可以直接挂多个 TikTok / Instagram / 微信 / 小红书 等社媒账号，并关联插卡的实体工作手机。', 'Bind social accounts (TikTok, Instagram, WeChat, etc.) and device hardware directly under each work phone line.')}</p>
               <button className="btn btn-primary" onClick={() => setEditPhone({ phoneNumber: '', label: '', carrier: '中国移动', region: '中国大陆', status: 'active' })}>
-                登记第一个工作手机号
+                {bi('登记第一个工作手机号', 'Register First SIM')}
               </button>
             </div>
           ) : (
@@ -384,40 +434,70 @@ export function AdminView({
             <div className="spacer" />
             <button
               className="btn btn-sm"
+              onClick={() => void attempt(async () => {
+                const res = await api.adminPickAndVerifySealFile();
+                if (res) setVerifyRes(res);
+              })}
+              data-testid="admin-verify-seal"
+            >
+              <Icon name="check" size={14} /> {bi('文件验真', 'Verify File')}
+            </button>
+            <button
+              className="btn btn-sm"
               onClick={() => attempt(async () => { const md = await api.adminExportSealLedger({ itemId: sealFilterId || undefined }); await api.copyText(md); }, '已复制《用印审计台账》Markdown')}
               data-testid="admin-seal-ledger-copy"
             >
-              <Icon name="copy" size={14} /> 复制《用印台账》
+              <Icon name="copy" size={14} /> {bi('复制《用印台账》', 'Copy Seal Ledger')}
             </button>
             <button
               className="btn btn-sm"
               onClick={() => void exportCsv('seals', { itemId: sealFilterId || undefined })}
               data-testid="admin-seal-csv-export"
             >
-              <Icon name="file" size={14} /> 导出 CSV
+              <Icon name="file" size={14} /> {bi('导出 CSV', 'Export CSV')}
             </button>
             <button
               className="btn btn-sm"
               onClick={() => setEditItem({ name: '', category: '证件印章', mode: 'reusable', unit: '枚', totalQty: 1, minStock: 0, status: 'normal', sealMm: 42 })}
               data-testid="admin-seal-new"
             >
-              <Icon name="plus" size={14} /> 登记公章 / 证照
+              <Icon name="plus" size={14} /> {bi('登记公章 / 证照', 'Register Seal / License')}
             </button>
             <button className="btn btn-primary" onClick={() => onOpenSealStudio()} data-testid="admin-seal-studio-btn">
-              <Icon name="review" size={14} /> 软件内盖章
+              <Icon name="review" size={14} /> {bi('软件内盖章', 'In-App Seal Studio')}
             </button>
           </div>
+
+          {verifyRes && (
+            <div className={`notice ${verifyRes.matches.length ? '' : 'warn'}`} data-testid="seal-verify-result" style={{ marginBottom: 10 }}>
+              <div className="row between center gap">
+                <b>
+                  {verifyRes.matches.length
+                    ? bi(`验真通过：${verifyRes.fileName} 匹配 ${verifyRes.matches.length} 条用印记录`, `Verified: ${verifyRes.fileName} matches ${verifyRes.matches.length} seal log(s)`)
+                    : bi(`未匹配：${verifyRes.fileName} 在本机用印台账中无此 SHA-256 哈希（可能经二次修改或非本软件盖章）`, `No match: ${verifyRes.fileName} SHA-256 does not match any seal log here`)}
+                </b>
+                <button type="button" className="btn btn-xs" onClick={() => setVerifyRes(null)}>{bi('关闭', 'Dismiss')}</button>
+              </div>
+              <div className="mono small muted">SHA-256: {verifyRes.sha256}</div>
+              {verifyRes.matches.map((m) => (
+                <div key={m.id} className="small" style={{ marginTop: 4 }}>
+                  <span className="pill mono">{m.sealMeta?.auditCode || `#${m.id}`}</span>{' '}
+                  <b>{[m.itemName, ...(m.sealMeta?.extraSeals ?? []).map((x) => x.name)].join(' + ')}</b> · {m.person} · {m.counterparty || '—'} · {m.purpose} · {fmtDate(m.createdAt, true)}
+                </div>
+              ))}
+            </div>
+          )}
 
           {!sealItems.length ? (
             <div className="empty-state">
               <Icon name="review" size={32} />
-              <h3>还没有登记公章或重要证照</h3>
-              <p>登记公司公章、合同章、财务章或营业执照：上传 PNG 透明章图（或用内置工具从白纸红章自动抠图），就能直接在 PDF 报价单/PI/合同上盖章与加盖骑缝章并留存台账。</p>
+              <h3>{bi('还没有登记公章或重要证照', 'No Seals or Licenses Registered')}</h3>
+              <p>{bi('登记公司公章、合同章、财务章或营业执照：上传 PNG 透明章图（或用内置工具从白纸红章自动抠图），就能直接在 PDF 报价单/PI/合同上盖章与加盖骑缝章并留存台账。', 'Register official seals to stamp PDFs/images directly with transparent cutouts, date marks, and cross-page split seals while logging an audit trail.')}</p>
               <button
                 className="btn btn-primary"
                 onClick={() => setEditItem({ name: '', category: '证件印章', mode: 'reusable', unit: '枚', totalQty: 1, minStock: 0, status: 'normal', sealMm: 42 })}
               >
-                登记第一枚印章
+                {bi('登记第一枚印章', 'Register First Seal')}
               </button>
             </div>
           ) : (
@@ -473,21 +553,21 @@ export function AdminView({
           )}
 
           <div className="v5-admin-logs-panel">
-            <h3>用印与印章外带审计流水</h3>
+            <h3>{bi('用印与印章外带审计流水', 'Seal Usage & Loan Audit Log')}</h3>
             {!sealLogs.length ? (
-              <div className="muted small" style={{ padding: '8px 0' }}>暂无用印或外带记录。</div>
+              <div className="muted small" style={{ padding: '8px 0' }}>{bi('暂无用印或外带记录。', 'No seal logs recorded yet.')}</div>
             ) : (
               <table className="table v5-admin-log-table" data-testid="admin-seal-log-table">
                 <thead>
                   <tr>
-                    <th>时间</th>
-                    <th>方式</th>
-                    <th>印章 / 证照</th>
-                    <th>申请人</th>
-                    <th>对方单位</th>
-                    <th>事由 / 批准人</th>
-                    <th>份数 / 骑缝</th>
-                    <th>留档扫描件 / 成品</th>
+                    <th>{bi('时间', 'Time')}</th>
+                    <th>{bi('方式', 'Method')}</th>
+                    <th>{bi('印章 / 证照', 'Seal / License')}</th>
+                    <th>{bi('申请人', 'Applicant')}</th>
+                    <th>{bi('对方单位', 'Counterparty')}</th>
+                    <th>{bi('事由 / 批准人', 'Purpose / Approver')}</th>
+                    <th>{bi('份数 / 骑缝', 'Copies / Split')}</th>
+                    <th>{bi('留档扫描件 / 成品', 'Output File')}</th>
                     <th />
                   </tr>
                 </thead>
@@ -500,12 +580,17 @@ export function AdminView({
                           {formatAdminLogAction(l.action, l.itemMode, l.sealMeta?.mode)}
                         </span>
                       </td>
-                      <td><b>{l.itemName}</b></td>
+                      <td>
+                        <b>{l.itemName}</b>
+                        {l.sealMeta?.extraSeals?.length ? <span className="muted small"> + {l.sealMeta.extraSeals.map((x) => x.name).join(' + ')}</span> : null}
+                      </td>
                       <td>{l.person}</td>
                       <td>{l.counterparty || <span className="muted">—</span>}</td>
                       <td className="small">
                         {l.purpose || '—'}
                         {l.sealMeta?.approver && <span className="muted"> · 批：{l.sealMeta.approver}</span>}
+                        {l.sealMeta?.auditCode && <span className="pill mono" style={{ marginLeft: 4 }}>{l.sealMeta.auditCode}</span>}
+                        {l.sealMeta?.watermarkText && <div className="muted small">水印：{l.sealMeta.watermarkText}</div>}
                       </td>
                       <td className="small">
                         {l.action === 'seal'
@@ -536,26 +621,26 @@ export function AdminView({
       ) : tab === 'items' ? (
         <div className="v5-admin-section" data-testid="admin-items-pane">
           <div className="v5-admin-toolbar">
-            <input className="input input-sm" value={itemQ} onChange={(e) => setItemQ(e.target.value)} placeholder="搜编号、名称、规格、位置、供应商…" data-testid="admin-item-q" />
+            <input className="input input-sm" value={itemQ} onChange={(e) => setItemQ(e.target.value)} placeholder={bi('搜编号、名称、规格、位置、供应商…', 'Search code, name, spec, location, supplier…')} data-testid="admin-item-q" />
             <select className="input input-sm" value={itemCat} onChange={(e) => setItemCat(e.target.value)}>
-              <option value="">全部分类</option>
+              <option value="">{bi('全部分类', 'All Categories')}</option>
               {ADMIN_ITEM_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
             <select className="input input-sm" value={itemMode} onChange={(e) => setItemMode(e.target.value)}>
-              <option value="">全部类型</option>
-              <option value="reusable">可借还资产</option>
-              <option value="consumable">消耗领用物料</option>
+              <option value="">{bi('全部类型', 'All Modes')}</option>
+              <option value="reusable">{bi('可借还资产', 'Reusable Loan')}</option>
+              <option value="consumable">{bi('消耗领用物料', 'Consumable')}</option>
             </select>
             <label className="checkbox small">
               <input type="checkbox" checked={onlyLow} onChange={(e) => setOnlyLow(e.target.checked)} />
-              仅看库存预警
+              {bi('仅看库存预警', 'Low Stock Only')}
             </label>
             <div className="spacer" />
             <button className="btn btn-sm" onClick={() => void exportCsv('items')} data-testid="admin-items-csv-export">
-              <Icon name="file" size={14} /> 导出 CSV
+              <Icon name="file" size={14} /> {bi('导出 CSV', 'Export CSV')}
             </button>
             <button className="btn btn-sm" onClick={() => setBatchCheckoutOpen(true)} data-testid="admin-batch-checkout">
-              <Icon name="layers" size={14} /> 批量打包借出
+              <Icon name="layers" size={14} /> {bi('批量打包借出', 'Batch Checkout')}
             </button>
             <button
               className="btn btn-primary"
@@ -634,12 +719,26 @@ export function AdminView({
           )}
 
           <div className="v5-admin-logs-panel">
-            <div className="row between center">
+            <div className="row between center wrap gap">
               <h3>领用 / 借还 / 盘点 / 用印全流水</h3>
-              <label className="checkbox small">
-                <input type="checkbox" checked={onlyOpenLoans} onChange={(e) => setOnlyOpenLoans(e.target.checked)} data-testid="admin-only-open-loans" />
-                仅看待归还借用
-              </label>
+              <div className="row center gap wrap">
+                <input
+                  className="input input-sm"
+                  style={{ width: 210 }}
+                  value={logQ}
+                  onChange={(e) => setLogQ(e.target.value)}
+                  placeholder={bi('搜客户 / 快递单号 / 经办人…', 'Search party, tracking, person…')}
+                  data-testid="admin-log-q"
+                />
+                <label className="checkbox small">
+                  <input type="checkbox" checked={onlySamples} onChange={(e) => setOnlySamples(e.target.checked)} data-testid="admin-only-samples" />
+                  仅看寄样/外部往来
+                </label>
+                <label className="checkbox small">
+                  <input type="checkbox" checked={onlyOpenLoans} onChange={(e) => setOnlyOpenLoans(e.target.checked)} data-testid="admin-only-open-loans" />
+                  仅看待归还借用
+                </label>
+              </div>
             </div>
             {!logs.length ? (
               <div className="muted small" style={{ padding: '8px 0' }}>暂无登记流水。</div>
@@ -685,6 +784,24 @@ export function AdminView({
                         ) : (
                           <span className="muted">{l.note || '—'}</span>
                         )}
+                        {l.action === 'checkout' && (l.sampleStatus || l.counterparty || l.trackingNo) && (
+                          <span className="row center gap" style={{ display: 'inline-flex', marginLeft: 6 }}>
+                            <select
+                              className="input input-xs"
+                              value={l.sampleStatus}
+                              onChange={async (e) => {
+                                await attempt(() => api.adminUpdateSample(l.id, { sampleStatus: e.target.value as SampleStatus }), '已更新寄样状态');
+                                await refreshAfterMutation();
+                              }}
+                              data-testid="admin-log-sample-status"
+                            >
+                              {(Object.keys(SAMPLE_STATUS_LABEL) as SampleStatus[]).map((k) => (
+                                <option key={k || 'none'} value={k}>{SAMPLE_STATUS_LABEL[k]}</option>
+                              ))}
+                            </select>
+                            {l.followUpDate && <span className="v5-status-pill">跟进 {l.followUpDate}</span>}
+                          </span>
+                        )}
                         {l.fileId && (
                           <>
                             {' · '}
@@ -713,6 +830,146 @@ export function AdminView({
             )}
           </div>
         </div>
+      ) : tab === 'counterparties' ? (
+        <div className="v5-admin-section" data-testid="admin-counterparties-pane">
+          <div className="v5-admin-toolbar">
+            <input
+              className="input input-sm"
+              value={cpQ}
+              onChange={(e) => setCpQ(e.target.value)}
+              placeholder={bi('搜客户 / 达人名称、快递单号、物料、印章…', 'Search customer, creator, tracking no, item…')}
+              data-testid="admin-cp-q"
+            />
+            <span className="pill">{bi(`共 ${dossiers.length} 个往来档案`, `${dossiers.length} dossier(s)`)}</span>
+            <div className="spacer" />
+            <span className="muted small">{bi('按对方单位/达人自动归集寄样、用印、文件与社媒排期', 'Aggregates sample dispatches, seals, indexed files & social schedules')}</span>
+          </div>
+
+          {!dossiers.length ? (
+            <div className="empty-state">
+              <Icon name="clipboard" size={32} />
+              <h3>{bi('暂无外部客户 / 达人往来记录', 'No External Counterparty Records')}</h3>
+              <p>{bi('在“物料借还/领用”或“公章用印”登记时填写“外部收件方 / 对方单位”，这里会自动汇总该对象的全部寄样进度、快递单号、盖章底单与关联文件。', 'Fill in Counterparty / External Recipient during item checkout or seal stamping to track sample status, seal history, linked files, and social schedules in one place.')}</p>
+            </div>
+          ) : (
+            <div className="v5-cp-list">
+              {dossiers.map((d) => (
+                <div key={d.name} className="v5-cp-card" data-testid="admin-cp-card">
+                  <div className="v5-cp-head">
+                    <div className="row center gap wrap">
+                      <b>{d.name}</b>
+                      {d.activeSampleCount > 0 && <span className="v5-status-pill is-warn">{d.activeSampleCount} 笔跟进中</span>}
+                      <span className="muted small">
+                        寄样/领用 {d.sampleLogs.length} · 用印 {d.sealLogs.length} · 关联文件 {d.files.length} · 社媒排期 {d.publishRecords.length}
+                      </span>
+                    </div>
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={() =>
+                        setPublishDraft({
+                          fileId: d.files[0]?.id ?? null,
+                          fileName: d.files[0]?.name ?? '',
+                          platform: state.platforms[0] ?? 'TikTok',
+                          status: '待剪',
+                          date: '',
+                          note: `客户/达人：${d.name}`,
+                        })
+                      }
+                      data-testid="admin-cp-to-social"
+                    >
+                      <Icon name="share" size={13} /> {bi('转建社媒排期', 'Create Social Plan')}
+                    </button>
+                  </div>
+
+                  {d.sampleLogs.length > 0 && (
+                    <div className="v5-cp-section">
+                      <span className="small muted">寄样 / 物料往来</span>
+                      <div className="v5-cp-rows">
+                        {d.sampleLogs.map((l) => (
+                          <div key={l.id} className="v5-cp-row">
+                            <span>
+                              <b>{l.itemName}</b> × {l.qty}{l.itemUnit}
+                              {l.trackingNo && <span className="pill mono" style={{ marginLeft: 6 }}>单号 {l.trackingNo}</span>}
+                              {l.purpose && <span className="muted small"> · {l.purpose}</span>}
+                            </span>
+                            <div className="row center gap wrap">
+                              <select
+                                className="input input-xs"
+                                value={l.sampleStatus}
+                                onChange={async (e) => {
+                                  await attempt(() => api.adminUpdateSample(l.id, { sampleStatus: e.target.value as SampleStatus }), '已更新寄样状态');
+                                  await refreshAfterMutation();
+                                }}
+                                data-testid="admin-cp-sample-status"
+                              >
+                                {(Object.keys(SAMPLE_STATUS_LABEL) as SampleStatus[]).map((k) => (
+                                  <option key={k || 'none'} value={k}>{SAMPLE_STATUS_LABEL[k]}</option>
+                                ))}
+                              </select>
+                              <input
+                                className="input input-xs"
+                                type="date"
+                                value={l.followUpDate}
+                                title="寄样跟进 / 催片提醒日"
+                                onChange={async (e) => {
+                                  await attempt(() => api.adminUpdateSample(l.id, { followUpDate: e.target.value }), '已更新跟进日');
+                                  await refreshAfterMutation();
+                                }}
+                                data-testid="admin-cp-followup"
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {d.sealLogs.length > 0 && (
+                    <div className="v5-cp-section">
+                      <span className="small muted">用印记录</span>
+                      <div className="row gap wrap">
+                        {d.sealLogs.map((s) => (
+                          <span key={s.id} className="pill">
+                            {[s.itemName, ...(s.sealMeta?.extraSeals ?? []).map((x) => x.name)].join(' + ')}
+                            {s.purpose ? ` · ${s.purpose}` : ''}
+                            {s.sealMeta?.auditCode ? ` · ${s.sealMeta.auditCode}` : ''}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {d.files.length > 0 && (
+                    <div className="v5-cp-section">
+                      <span className="small muted">关联文件</span>
+                      <div className="row gap wrap">
+                        {d.files.map((f) => (
+                          <button key={f.id} className="link small" onClick={() => onSelectFile(f.id)}>{f.name}</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {d.publishRecords.length > 0 && (
+                    <div className="v5-cp-section">
+                      <div className="row between center">
+                        <span className="small muted">关联社媒排期</span>
+                        <button className="link small" onClick={onOpenSocial}>{bi('前往社媒看板', 'Open Social Board')}</button>
+                      </div>
+                      <div className="row gap wrap">
+                        {d.publishRecords.map((p) => (
+                          <span key={p.id} className="pill">
+                            【{p.platform}】{p.account || p.brand || '未指定账号'} · {p.status}{p.date ? ` · ${p.date}` : ''}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       ) : (
         <div className="v5-admin-section" data-testid="admin-handover-pane">
           <div className="v5-admin-toolbar">
@@ -720,7 +977,7 @@ export function AdminView({
               className="input input-sm"
               value={person}
               onChange={(e) => setPerson(e.target.value)}
-              placeholder="输入或点击人员姓名查看名下物料与社媒账号…"
+              placeholder={bi('输入或点击人员姓名查看名下物料与社媒账号…', 'Type or pick a teammate to build their handover list…')}
               data-testid="admin-handover-person"
             />
             <div className="row gap wrap">
@@ -734,10 +991,10 @@ export function AdminView({
             {handover && (
               <button
                 className="btn btn-primary"
-                onClick={() => attempt(async () => { await api.copyText(handover.markdown); }, '已复制 Markdown 交接清单')}
+                onClick={() => attempt(async () => { await api.copyText(handover.markdown); }, bi('已复制 Markdown 交接清单', 'Copied handover Markdown'))}
                 data-testid="admin-handover-copy"
               >
-                <Icon name="copy" size={14} /> 复制 Markdown 交接单
+                <Icon name="copy" size={14} /> {bi('复制 Markdown 交接单', 'Copy Markdown Handover')}
               </button>
             )}
           </div>
@@ -745,8 +1002,8 @@ export function AdminView({
           {!person.trim() ? (
             <div className="empty-state">
               <Icon name="clipboard" size={32} />
-              <h3>选择一位同事生成交接清单</h3>
-              <p>汇总此人名下未归还借出物料、保管的工作手机卡、运营社媒账号以及默认保管印章/资产。</p>
+              <h3>{bi('选择一位同事生成交接清单', 'Select a Person for Handover')}</h3>
+              <p>{bi('汇总此人名下未归还借出物料、保管的工作手机卡、运营社媒账号以及默认保管印章/资产。', 'Aggregates unreturned loans, managed work SIM cards, operated social accounts, and custodian seals/assets.')}</p>
             </div>
           ) : handover && handover.person.toLowerCase() === person.trim().toLowerCase() && (
             <div className="v5-handover-grid">
@@ -843,6 +1100,7 @@ export function AdminView({
       )}
       {cabinetSealTarget && <CabinetSealModal seal={cabinetSealTarget} onClose={() => setCabinetSealTarget(null)} onSaved={refreshAfterMutation} />}
       {batchCheckoutOpen && <BatchCheckoutModal items={allItems} onClose={() => setBatchCheckoutOpen(false)} onSaved={refreshAfterMutation} />}
+      {publishDraft && <PublishModal state={state} initial={publishDraft} onClose={() => setPublishDraft(null)} onSaved={refreshAfterMutation} />}
     </div>
   );
 }

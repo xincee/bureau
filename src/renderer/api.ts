@@ -1,11 +1,12 @@
-import type { FileRow, QueryFilter, RootRec, SmartFolder, AppConfig, VersionGroupInfo, BatchRec, TagInfo, UnfinishedKind, MetaSnapshot, ContentMode, TriageKey } from '../core/store';
+import type { SpreadsheetPreview } from '../core/content';
+import type { FileRow, QueryFilter, RootRec, SmartFolder, AppConfig, VersionGroupInfo, BatchRec, TagInfo, UnfinishedKind, MetaSnapshot, ContentMode, TriageKey, StartupView } from '../core/store';
 import type { FieldDef, NewFieldDef } from '../core/fields';
 import type { Plan, OpLog, NamingRule } from '../core/organize';
 import type { ReminderItem, NewReminder } from '../core/reminders';
 import type { Rule, NewRule, FilePlan, RuleLogRec, QueueItem, Condition, Action, Trigger, Change } from '../core/rules';
-import type { PublishRecord, NewPublishRecord, PublishStatus } from '../core/publish';
+import type { PublishRecord, NewPublishRecord, PublishStatus, StaleSocialAccount } from '../core/publish';
 import type { VaultEntrySummary, VaultEntry, EntryInput, GenOptions } from '../core/vault';
-import type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput, KbOwner, KbSort } from '../core/knowledge';
+import type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput, KbOwner, KbSort, SourceDiff } from '../core/knowledge';
 import {
   BOARD_PERSPECTIVES, RELATION_TYPES, computeSourceHash, isDerivedCardStale,
   type Board, type BoardItem, type BoardEdge, type BoardItemMeta, type BoardEdgeMeta, type EdgeKind,
@@ -18,7 +19,7 @@ import type {
 } from '../core/boardai';
 import type { KbPrefill, CardPrefill } from '../core/kbcanvas';
 import type { AskResult, EntryHit, PassageHit } from '../core/kbsearch';
-import type { AiAnswer, ContextItem } from '../core/kbai';
+import type { AiAnswer, ContextItem, ReconcileProposal } from '../core/kbai';
 import type { AiConfig } from '../core/ai';
 import type {
   ApplyFileAnalysisItem, FileAiConfidence, FileAiOwner, FileAnalysisBatchResult,
@@ -30,21 +31,22 @@ import type { OnboardingTemplate, OnboardingTemplateId, OwnerGuess, QuickFolderO
 import type { WorkLogRange, WorkLogAction, WorkLogOptions, WorkLogItem, WorkLogProjectGroup, WorkLogDay, WorkLogResult } from '../core/worklog';
 import {
   ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_LOG_ACTION_LABEL, ADMIN_PHONE_STATUS_LABEL,
-  ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, formatAdminLogAction,
+  ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, SAMPLE_STATUS_LABEL, formatAdminLogAction,
   type AdminItemMode, type AdminItemStatus, type AdminLogAction, type AdminPhoneStatus,
-  type AdminSocialStatus, type SealMeta, type SealMode,
+  type AdminSocialStatus, type SampleStatus, type SealMeta, type SealMode,
 } from '../core/adminMeta';
 import type {
   AdjustAdminItemInput, AdminItem, AdminItemInput, AdminLog, AdminPhone, AdminPhoneInput,
   AdminSocialAccount, AdminSocialAccountInput, AdminSummary, BatchCheckoutInput, BatchReturnInput,
-  CheckoutInput, PersonHandover, RecordSealInput,
+  CheckoutInput, CounterpartyDossier, PersonHandover, RecordSealInput, SocialAccountSuggestion,
 } from '../core/admin';
 import type { CrossPageStampOption, StampPlacement } from '../core/stamp';
+import { getCurrentLocale } from './i18n';
 
-export type { FileRow, QueryFilter, RootRec, SmartFolder, AppConfig, VersionGroupInfo, FieldDef, NewFieldDef, Plan, OpLog, NamingRule, BatchRec };
+export type { SpreadsheetPreview, FileRow, QueryFilter, RootRec, SmartFolder, AppConfig, VersionGroupInfo, FieldDef, NewFieldDef, Plan, OpLog, NamingRule, BatchRec, StartupView };
 export type { TagInfo, UnfinishedKind, MetaSnapshot, ContentMode, TriageKey, ReminderItem, NewReminder, Rule, NewRule, FilePlan, RuleLogRec, QueueItem, Condition, Action, Trigger, Change };
-export type { PublishRecord, NewPublishRecord, PublishStatus, VaultEntrySummary, VaultEntry, EntryInput, GenOptions };
-export type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput, KbOwner, KbSort, AskResult, EntryHit, PassageHit, AiAnswer, ContextItem, AiConfig, HandbookOptions };
+export type { PublishRecord, NewPublishRecord, PublishStatus, StaleSocialAccount, VaultEntrySummary, VaultEntry, EntryInput, GenOptions };
+export type { KbEntry, KbEntryInput, KbFilter, KbCounts, KbSource, KbSourceInput, KbOwner, KbSort, SourceDiff, AskResult, EntryHit, PassageHit, AiAnswer, ContextItem, ReconcileProposal, AiConfig, HandbookOptions };
 export type { Board, BoardItem, BoardEdge, BoardItemMeta, BoardEdgeMeta, EdgeKind, RelationType, BoardPerspective, Viewport, ProjectRec, ProjectHit, KbCard, KbPrefill, CardPrefill };
 export type {
   AnalyzeRelationOpts, AnalyzeSynthesisOpts, BoardCardContext, ConflictResolution, DiscoverySuggestion,
@@ -74,17 +76,18 @@ export type { WorkLogRange, WorkLogAction, WorkLogOptions, WorkLogItem, WorkLogP
 export type {
   AdjustAdminItemInput, AdminItem, AdminItemInput, AdminItemMode, AdminItemStatus, AdminLog, AdminLogAction,
   AdminPhone, AdminPhoneInput, AdminPhoneStatus, AdminSocialAccount, AdminSocialAccountInput,
-  AdminSocialStatus, AdminSummary, BatchCheckoutInput, BatchReturnInput, CheckoutInput,
-  CrossPageStampOption, PersonHandover, RecordSealInput, SealMeta, SealMode, StampPlacement,
+  AdminSocialStatus, AdminSummary, BatchCheckoutInput, BatchReturnInput, CheckoutInput, CounterpartyDossier,
+  CrossPageStampOption, PersonHandover, RecordSealInput, SampleStatus, SealMeta, SealMode, SocialAccountSuggestion, StampPlacement,
 };
 export {
   ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_LOG_ACTION_LABEL, ADMIN_PHONE_STATUS_LABEL,
-  ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, formatAdminLogAction,
+  ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, SAMPLE_STATUS_LABEL, formatAdminLogAction,
 };
 
 export interface QuickSearchStatus { enabled: boolean; shortcut: string; registered: boolean; error: string | null }
 export interface QuickSearchResult { files: FileRow[]; kb: KbEntry[] }
 export interface ShellMenuStatus { supported: boolean; enabled: boolean; command: string; error?: string }
+export interface LoginItemStatus { supported: boolean; enabled: boolean; error?: string }
 
 export interface AiStatus { config: AiConfig; ready: boolean; problem: string | null; hasKey: boolean; encryption: boolean; local: boolean }
 export type DraftScope = { kind: 'files'; ids: number[] } | { kind: 'root'; rootId: number } | { kind: 'category'; category: string };
@@ -226,7 +229,7 @@ export const api = {
   listBatches: () => call<(BatchRec & { rootPath: string })[]>('listBatches'),
   getBatch: (id: string) => call<OpLog | null>('getBatch', id),
   undoOrganize: (id: string) => call<OpLog>('undoOrganize', id),
-  thumbJobs: (n?: number) => call<{ id: number; kind: string; ext: string; mtime: number }[]>('thumbJobs', n),
+  thumbJobs: (n?: number) => call<{ id: number; kind: string; ext: string; mtime: number; size?: number }[]>('thumbJobs', n),
   saveThumb: (id: number, data: Record<string, unknown>) => call('saveThumb', id, data),
   openFile: (id: number) => call('openFile', id),
   showInFolder: (id: number) => call('showInFolder', id),
@@ -262,17 +265,26 @@ export const api = {
   ruleTemplates: () => call<NewRule[]>('ruleTemplates'),
   organizeQueue: () => call<QueueItem[]>('organizeQueue'),
   clearOrganizeQueue: (ids?: number[]) => call('clearOrganizeQueue', ids),
-  listPublish: (f: { status?: PublishStatus; platform?: string; fileId?: number } = {}) => call<PublishRecord[]>('listPublish', f),
+  listPublish: (
+    f: { status?: PublishStatus; platform?: string; fileId?: number; accountId?: number; brand?: string; operator?: string } = {},
+  ) => call<PublishRecord[]>('listPublish', f),
   savePublish: (r: NewPublishRecord) => call<PublishRecord>('savePublish', r),
+  savePublishBatch: (
+    base: NewPublishRecord,
+    targets: { accountId?: number | null; platform?: string; account?: string; brand?: string }[],
+  ) => call<PublishRecord[]>('savePublishBatch', base, targets),
   setPublishStatus: (id: number, s: PublishStatus) => call('setPublishStatus', id, s),
+  setPublishDate: (id: number, date: string) => call<PublishRecord>('setPublishDate', id, date),
   deletePublish: (id: number) => call('deletePublish', id),
   calendarMonth: (month: string) => call<Record<string, PublishRecord[]>>('calendarMonth', month),
+  staleSocialAccounts: (staleDays = 14) => call<StaleSocialAccount[]>('staleSocialAccounts', staleDays),
   setRootContentMode: (id: number, m: ContentMode) => call('setRootContentMode', id, m),
   contentStatus: () => call<ContentStatus>('contentStatus'),
   pauseContent: (p: boolean) => call('pauseContent', p),
   getFileText: (id: number) => call<{ status: string | null; text: string; method: string }>('getFileText', id),
   redoContent: (id: number) => call('redoContent', id),
   previewText: (id: number) => call<{ text: string; truncated: boolean }>('previewText', id),
+  previewTable: (id: number) => call<SpreadsheetPreview>('previewTable', id),
   vaultStatus: () => call<VaultStatus>('vaultStatus'),
   vaultPickFile: (mode: 'create' | 'open') => call<string | null>('vaultPickFile', mode),
   vaultCreate: (file: string, master: string) => call<VaultStatus>('vaultCreate', file, master),
@@ -295,6 +307,8 @@ export const api = {
   kbSave: (e: KbEntryInput) => call<KbEntry>('kbSave', e),
   kbDelete: (id: number) => call('kbDelete', id),
   kbConfirm: (id: number) => call<KbEntry>('kbConfirm', id),
+  kbSourceDiff: (entryId: number) => call<SourceDiff[]>('kbSourceDiff', entryId),
+  kbAiReconcile: (entryId: number) => call<ReconcileProposal>('kbAiReconcile', entryId),
   kbUseLatest: (sourceId: number) => call<KbEntry>('kbUseLatest', sourceId),
   kbForFile: (fileId: number) => call<KbEntry[]>('kbForFile', fileId),
   kbAddType: (name: string) => call<string[]>('kbAddType', name),
@@ -363,6 +377,8 @@ export const api = {
   quickSearchOpenFileInApp: (fileId: number, fileName?: string) => call<void>('quickSearchOpenFileInApp', fileId, fileName),
   shellMenuStatus: () => call<ShellMenuStatus>('shellMenuStatus'),
   setShellMenuEnabled: (enabled: boolean) => call<ShellMenuStatus>('setShellMenuEnabled', enabled),
+  loginItemStatus: () => call<LoginItemStatus>('loginItemStatus'),
+  setLoginItemEnabled: (enabled: boolean) => call<LoginItemStatus>('setLoginItemEnabled', enabled),
   worklog: (opts: WorkLogOptions = {}) => call<WorkLogResult>('worklog', opts),
   worklogReport: (opts: WorkLogOptions = {}) => call<string>('worklogReport', opts),
   exportWorklogReport: (opts: WorkLogOptions = {}, target?: string) => call<{ file: string; count: number } | null>('exportWorklogReport', opts, target),
@@ -376,7 +392,12 @@ export const api = {
   adminListItems: (filter: { q?: string; category?: string; mode?: string; onlyLow?: boolean } = {}) => call<AdminItem[]>('adminListItems', filter),
   adminSaveItem: (input: AdminItemInput) => call<AdminItem>('adminSaveItem', input),
   adminDeleteItem: (id: number) => call<void>('adminDeleteItem', id),
-  adminListLogs: (opts: { itemId?: number; person?: string; onlyOpenLoans?: boolean; action?: AdminLogAction; category?: string; batchId?: string; limit?: number } = {}) => call<AdminLog[]>('adminListLogs', opts),
+  adminListLogs: (
+    opts: {
+      itemId?: number; person?: string; onlyOpenLoans?: boolean; action?: AdminLogAction; category?: string;
+      batchId?: string; counterparty?: string; trackingNo?: string; q?: string; onlySamples?: boolean; limit?: number;
+    } = {},
+  ) => call<AdminLog[]>('adminListLogs', opts),
   adminCheckoutItem: (input: CheckoutInput) => call<{ item: AdminItem; log: AdminLog }>('adminCheckoutItem', input),
   adminReturnLoan: (logId: number, qty?: number, note = '', opts: { fileId?: number | null } = {}) => call<{ item: AdminItem; log: AdminLog }>('adminReturnLoan', logId, qty, note, opts),
   adminRestockItem: (itemId: number, qty: number, person = '', note = '', opts: { fileId?: number | null; supplier?: string; unitPrice?: string } = {}) => call<AdminItem>('adminRestockItem', itemId, qty, person, note, opts),
@@ -387,7 +408,10 @@ export const api = {
   adminExportSealLedger: (opts: { itemId?: number } = {}) => call<string>('adminExportSealLedger', opts),
   adminExportSealLedgerCsv: (opts: { itemId?: number } = {}) => call<string>('adminExportSealLedgerCsv', opts),
   adminExportItemsCsv: () => call<string>('adminExportItemsCsv'),
-  adminSaveCsv: (kind: 'seals' | 'items', opts: { itemId?: number } = {}) => call<{ file: string; rows: number } | null>('adminSaveCsv', kind, opts),
+  adminSaveCsv: (
+    kind: 'seals' | 'items' | 'phones',
+    opts: { itemId?: number; q?: string; status?: string; platform?: string; holder?: string } = {},
+  ) => call<{ file: string; rows: number } | null>('adminSaveCsv', kind, opts),
   adminPickImageFile: () => call<{ name: string; dataUrl: string } | null>('adminPickImageFile'),
   adminPickStampFile: () => call<FileRow | null>('adminPickStampFile'),
   adminApplySeal: (input: {
@@ -399,18 +423,30 @@ export const api = {
     purpose: string;
     approver?: string;
     sealPin?: string;
+    sealPins?: Record<number, string>;
     note?: string;
-    placements?: StampPlacement[];
+    placements?: (StampPlacement & { sealItemId?: number })[];
     crossPage?: CrossPageStampOption;
     stampedImageBase64?: string;
+    watermarkPngBase64?: string;
+    watermarkText?: string;
     targetMode?: 'same-folder' | 'inbox';
   }) => call<{ file: FileRow; log: AdminLog; item: AdminItem; outPath: string }>('adminApplySeal', input),
+  adminVerifySealFile: (input: { fileId?: number; filePath?: string }) =>
+    call<{ fileName: string; filePath: string; sha256: string; matches: AdminLog[] }>('adminVerifySealFile', input),
+  adminPickAndVerifySealFile: () =>
+    call<{ fileName: string; filePath: string; sha256: string; matches: AdminLog[] } | null>('adminPickAndVerifySealFile'),
   adminListPhones: (filter: { q?: string; status?: string; platform?: string; holder?: string } = {}) => call<AdminPhone[]>('adminListPhones', filter),
   adminSavePhone: (input: AdminPhoneInput) => call<AdminPhone>('adminSavePhone', input),
   adminDeletePhone: (id: number) => call<void>('adminDeletePhone', id),
   adminSaveSocialAccount: (input: AdminSocialAccountInput) => call<AdminSocialAccount>('adminSaveSocialAccount', input),
   adminDeleteSocialAccount: (id: number) => call<void>('adminDeleteSocialAccount', id),
-  adminSocialSuggestions: (platform?: string) => call<{ platform: string; accountName: string; handle: string; phoneNumber: string; brand: string }[]>('adminSocialSuggestions', platform),
+  adminSocialSuggestions: (platform?: string) => call<SocialAccountSuggestion[]>('adminSocialSuggestions', platform),
+  adminUpdateSample: (
+    logId: number,
+    patch: { sampleStatus?: SampleStatus; followUpDate?: string; trackingNo?: string; counterparty?: string; note?: string },
+  ) => call<AdminLog>('adminUpdateSample', logId, patch),
+  adminCounterparties: (q?: string) => call<CounterpartyDossier[]>('adminCounterparties', q),
   adminListPeople: () => call<string[]>('adminListPeople'),
   adminPersonHandover: (person: string) => call<PersonHandover>('adminPersonHandover', person),
 };
@@ -437,6 +473,11 @@ export function today(): string {
   return fmtDate(Date.now());
 }
 export function daysText(n: number): string {
+  if (getCurrentLocale() === 'en') {
+    if (n < 0) return `${-n}d overdue`;
+    if (n === 0) return 'Due today';
+    return `In ${n}d`;
+  }
   if (n < 0) return `已过期 ${-n} 天`;
   if (n === 0) return '今天到期';
   return `还有 ${n} 天`;

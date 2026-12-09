@@ -1,4 +1,5 @@
 import type { SqlValue } from 'sql.js';
+import { SAMPLE_STATUS_LABEL, normalizeSampleStatus } from './adminMeta';
 import { normalizeRemindDays } from './fields';
 import type { Store } from './store';
 
@@ -220,6 +221,76 @@ export function collectSources(store: Store): ReminderSource[] {
       dueDate: due,
       remindDays: [30, 7, 1],
       note,
+    });
+  }
+  // v0.4.9: cabinet seal logs without attached signed copy remind owner to upload receipt after 3 days.
+  for (const r of store.all<Row>(
+    "SELECT l.id, l.purpose, l.counterparty, l.seal_meta, l.created_at, i.name AS seal_name FROM admin_logs l JOIN admin_items i ON i.id = l.item_id WHERE l.action = 'seal' AND l.file_id IS NULL",
+  )) {
+    try {
+      const meta = JSON.parse(String(r.seal_meta || '{}')) as { mode?: string };
+      if (meta.mode !== 'cabinet') continue;
+    } catch {
+      continue;
+    }
+    const due = addDays(ymd(Number(r.created_at ?? 0)), 3);
+    const cp = String(r.counterparty ?? '').trim();
+    const purpose = String(r.purpose ?? '').trim();
+    out.push({
+      key: `admin-seal-receipt:${r.id}:${due}`,
+      fileId: null,
+      fileName: '',
+      fieldId: null,
+      fieldName: '用印底单',
+      reminderId: null,
+      title: `补传用印底单：${String(r.seal_name ?? '')}${purpose ? ` · ${purpose}` : ''}`,
+      dueDate: due,
+      remindDays: [0],
+      note: cp ? `对方：${cp}` : '在柜用印尚未回传扫描件',
+    });
+  }
+  // P0-5: follow-up reminders for active customer / creator sample dispatches.
+  for (const r of store.all<Row>(
+    "SELECT l.id, l.follow_up_date, l.counterparty, l.sample_status, l.tracking_no, l.person, i.name AS item_name FROM admin_logs l JOIN admin_items i ON i.id = l.item_id WHERE l.action = 'checkout' AND l.sample_status IN ('shipped', 'delivered', 'awaiting_content') AND l.follow_up_date <> ''",
+  )) {
+    const due = String(r.follow_up_date);
+    if (!isYmd(due)) continue;
+    const cp = String(r.counterparty ?? '').trim() || String(r.person ?? '').trim() || '客户/达人';
+    const st = normalizeSampleStatus(r.sample_status);
+    const trk = String(r.tracking_no ?? '').trim();
+    out.push({
+      key: `admin-sample:${r.id}:${due}`,
+      fileId: null,
+      fileName: '',
+      fieldId: null,
+      fieldName: '寄样跟进',
+      reminderId: null,
+      title: `寄样跟进：${cp} · ${String(r.item_name ?? '')}（${SAMPLE_STATUS_LABEL[st]}）`,
+      dueDate: due,
+      remindDays: [3, 1],
+      note: trk ? `单号 ${trk}` : '',
+    });
+  }
+  // P0-6: social publishing due-date reminders for queued posts (`待发`).
+  for (const r of store.all<Row>(
+    "SELECT p.id, p.file_id, p.file_name, p.platform, p.account, COALESCE(pm.brand, '') AS brand, p.publish_date FROM publish_records p LEFT JOIN publish_meta pm ON pm.publish_id = p.id WHERE p.status = '待发' AND p.publish_date <> ''",
+  )) {
+    const due = String(r.publish_date);
+    if (!isYmd(due)) continue;
+    const acct = String(r.account ?? '').trim();
+    const fname = String(r.file_name ?? '').trim();
+    const brand = String(r.brand ?? '').trim();
+    out.push({
+      key: `social-due:${r.id}:${due}`,
+      fileId: r.file_id === null || r.file_id === undefined ? null : Number(r.file_id),
+      fileName: fname,
+      fieldId: null,
+      fieldName: '社媒待发',
+      reminderId: null,
+      title: `社媒待发：${String(r.platform ?? '')}${acct ? ` · ${acct}` : ''}${fname ? `（${fname}）` : ''}`,
+      dueDate: due,
+      remindDays: [1, 0],
+      note: brand ? `品牌：${brand}` : '',
     });
   }
   return out;

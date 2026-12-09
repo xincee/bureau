@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { biText } from './i18n';
 
 const PATHS: Record<string, string> = {
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm9 16-4.3-4.3',
@@ -91,7 +92,7 @@ export function Modal({ title, onClose, children, footer, width = 640, className
       <div className={`modal ${className}`} style={{ width }} role="dialog">
         <div className="modal-head">
           <div className="modal-title">{title}</div>
-          <button className="icon-btn" onClick={onClose} title="关闭 (Esc)">
+          <button className="icon-btn" onClick={onClose} title={biText('关闭 (Esc)', 'Close (Esc)')}>
             <Icon name="x" />
           </button>
         </div>
@@ -151,8 +152,8 @@ export async function attempt<T>(fn: () => Promise<T>, okText?: string): Promise
 
 type ConfirmReq = { title: string; body: React.ReactNode; ok: string; danger?: boolean; resolve: (v: boolean) => void };
 let confirmSetter: ((r: ConfirmReq | null) => void) | null = null;
-export function confirmDialog(title: string, body: React.ReactNode, ok = '确定', danger = false): Promise<boolean> {
-  return new Promise((resolve) => confirmSetter?.({ title, body, ok, danger, resolve }));
+export function confirmDialog(title: string, body: React.ReactNode, ok?: string, danger = false): Promise<boolean> {
+  return new Promise((resolve) => confirmSetter?.({ title, body, ok: ok ?? biText('确定', 'Confirm'), danger, resolve }));
 }
 export function ConfirmHost() {
   const [req, setReq] = useState<ConfirmReq | null>(null);
@@ -174,7 +175,7 @@ export function ConfirmHost() {
       width={460}
       footer={
         <>
-          <button className="btn" onClick={() => done(false)}>取消</button>
+          <button className="btn" onClick={() => done(false)}>{biText('取消', 'Cancel')}</button>
           <button className={`btn ${req.danger ? 'btn-danger' : 'btn-primary'}`} onClick={() => done(true)} autoFocus>
             {req.ok}
           </button>
@@ -219,8 +220,8 @@ export function PromptHost() {
       width={440}
       footer={
         <>
-          <button className="btn" onClick={() => done(null)}>取消</button>
-          <button className="btn btn-primary" onClick={() => done(v.trim() || null)}>确定</button>
+          <button className="btn" onClick={() => done(null)}>{biText('取消', 'Cancel')}</button>
+          <button className="btn btn-primary" onClick={() => done(v.trim() || null)}>{biText('确定', 'Confirm')}</button>
         </>
       }
     >
@@ -244,13 +245,16 @@ export function catColor(c: string | null | undefined) {
   return (c && CATEGORY_COLORS[c]) || 'var(--cat-other)';
 }
 
-const CONF_TEXT: Record<string, string> = { high: '高', medium: '中', low: '低' };
+const CONF_TEXT: Record<string, [string, string]> = { high: ['高', 'High'], medium: ['中', 'Med'], low: ['低', 'Low'] };
 /** Confidence badge (高/中/低) with the reasons as tooltip. */
 export function ConfBadge({ c, why, label = true }: { c: 'high' | 'medium' | 'low' | null | undefined; why?: string[]; label?: boolean }) {
   if (!c) return null;
+  const text = biText(CONF_TEXT[c][0], CONF_TEXT[c][1]);
+  const tipPrefix = label ? biText('把握程度：', 'Confidence: ') : '';
+  const whyPrefix = why?.length ? biText(`\n依据：${why.join('；')}`, `\nBasis: ${why.join('; ')}`) : '';
   return (
-    <span className={`conf conf-${c}`} title={`${label ? '把握程度：' : ''}${CONF_TEXT[c]}${why?.length ? `\n依据：${why.join('；')}` : ''}`} data-testid="conf-badge">
-      {label ? '把握' : ''}{CONF_TEXT[c]}
+    <span className={`conf conf-${c}`} title={`${tipPrefix}${text}${whyPrefix}`} data-testid="conf-badge">
+      {label ? biText('把握', 'Conf ') : ''}{text}
     </span>
   );
 }

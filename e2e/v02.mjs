@@ -35,6 +35,7 @@ export async function runV02({ app, page, check, shot, waitText, lib, runDir }) 
 
   // ---------------------------------------------------------------- 6. unfinished smart views
   const st0 = await call('getState');
+  if (!(await page.getByTestId('nav-unfinished-untagged').isVisible())) await page.getByTestId('side-toggle-unfinished').click();
   await page.getByTestId('nav-unfinished-untagged').click();
   await page.waitForTimeout(700);
   const untaggedShown = await countText();
@@ -107,6 +108,7 @@ export async function runV02({ app, page, check, shot, waitText, lib, runDir }) 
   check('v0.2 提醒：处理后角标清零', badge === 0, String(badge));
 
   // ---------------------------------------------------------------- 2. rules engine
+  if (!(await page.getByTestId('nav-rules').isVisible())) await page.getByTestId('side-toggle-tools').click();
   await page.getByTestId('nav-rules').click();
   await page.getByTestId('rule-new').click();
   await page.getByTestId('rule-name').fill('无人机素材加标签');
@@ -154,6 +156,7 @@ export async function runV02({ app, page, check, shot, waitText, lib, runDir }) 
   const queue = await call('organizeQueue');
   check('v0.2 规则：改名/移动只进队列，不直接动文件', queue.length === 1 && fs.existsSync(path.join(lib, '单据', 'PI-RY26-0832.pdf')));
   await page.reload();
+  if (!(await page.getByTestId('nav-rules').isVisible())) await page.getByTestId('side-toggle-tools').click();
   await page.getByTestId('nav-rules').click();
   await page.locator('.tabs button', { hasText: '等待整理' }).click();
   await page.getByRole('button', { name: '预览并整理' }).click();
@@ -293,6 +296,7 @@ export async function runV02({ app, page, check, shot, waitText, lib, runDir }) 
 
   // ---------------------------------------------------------------- 8. KeePass vault
   await call('saveConfig', { vaultClipboardSeconds: 5 });
+  if (!(await page.getByTestId('nav-vault').isVisible())) await page.getByTestId('side-toggle-tools').click();
   await page.getByTestId('nav-vault').click();
   await page.getByTestId('vault-master').waitFor();
   const MASTER = 'Rayone-测试主密码-2026';

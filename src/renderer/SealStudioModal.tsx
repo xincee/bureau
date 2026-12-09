@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, mediaUrl, today, type AdminItem, type AdminLog, type FileRow, type StampPlacement } from './api';
 import { loadPdfjs } from './QuickLook';
-import { compositeImageWithStamps } from './sealCutout';
+import { compositeImageWithStamps, renderWatermarkPng } from './sealCutout';
 import { attempt, Icon, Modal, toast } from './ui';
 
 interface UiStamp extends StampPlacement {
   uid: string;
+  sealItemId: number;
+  sealName: string;
+  sealImage: string;
 }
 
 const PT_TO_MM = 25.4 / 72;
@@ -77,6 +80,8 @@ export function SealStudioModal({
   const [dateValue, setDateValue] = useState(() => today());
   const [crossPage, setCrossPage] = useState(false);
   const [crossPageY, setCrossPageY] = useState(0.5);
+  const [watermarkOn, setWatermarkOn] = useState(false);
+  const [watermarkCustom, setWatermarkCustom] = useState('');
 
   // Audit form
   const [initialAudit] = useState(loadLastSealAudit);
@@ -265,6 +270,9 @@ export function SealStudioModal({
     const activeDate = dateEnabled ? (dateValue.trim() || today()) : undefined;
     const next: UiStamp = {
       uid,
+      sealItemId: selectedSeal.id,
+      sealName: selectedSeal.name,
+      sealImage: selectedSeal.sealImage,
       pageIndex: pIdx,
       xRatio,
       yRatio,
@@ -327,6 +335,10 @@ export function SealStudioModal({
     if (activeUid === uid) setActiveUid(null);
   };
 
+  const effectiveWatermark = watermarkOn
+    ? (watermarkCustom.trim() || `仅供${counterparty.trim() || '指定对象'}办理${purpose.trim() || '业务'}使用 · ${today()} · 复印无效`)
+    : '';
+
   const submit = async () => {
     if (!file) return toast('请先选择要盖章的 PDF 或图片文件', 'error');
     if (!selectedSeal) return toast('请先选择一个公章', 'error');
@@ -336,9 +348,10 @@ export function SealStudioModal({
     }
     setSubmitting(true);
     try {
-      const placements: StampPlacement[] = stamps.map(({ pageIndex, xRatio, yRatio, widthMm: w, rotationDeg: rot, opacity: op, dateStamp: ds }) => {
+      const placements: (StampPlacement & { sealItemId?: number })[] = stamps.map(({ sealItemId: sid, pageIndex, xRatio, yRatio, widthMm: w, rotationDeg: rot, opacity: op, dateStamp: ds }) => {
         const cleanDate = cleanAsciiDate(ds);
         return {
+          sealItemId: sid,
           pageIndex,
           xRatio,
           yRatio,
@@ -348,9 +361,11 @@ export function SealStudioModal({
           ...(cleanDate ? { dateStamp: cleanDate } : {}),
         };
       });
+      const wmPng = effectiveWatermark ? renderWatermarkPng(effectiveWatermark) : undefined;
       let stampedImageBase64: string | undefined;
       if (!isPdf) {
-        stampedImageBase64 = await compositeImageWithStamps(mediaUrl(file.id), selectedSeal.sealImage, placements, pageWidthMm);
+        const imgPlacements = stamps.map((st, idx) => ({ ...placements[idx], sealImage: st.sealImage }));
+        stampedImageBase64 = await compositeImageWithStamps(mediaUrl(file.id), selectedSeal.sealImage, imgPlacements, pageWidthMm, wmPng);
       }
       const res = await attempt(
         () =>
@@ -367,6 +382,8 @@ export function SealStudioModal({
             placements,
             crossPage: isPdf && crossPage && pageCount >= 2 ? { enabled: true, widthMm, yRatio: crossPageY, opacity } : undefined,
             stampedImageBase64,
+            watermarkPngBase64: wmPng,
+            watermarkText: effectiveWatermark || undefined,
           }),
         '已完成盖章、归档副本并记入用印台账',
       );
@@ -552,7 +569,7 @@ export function SealStudioModal({
                             dragRef.current = { uid: st.uid, offsetX: e.clientX - curX, offsetY: e.clientY - curY };
                           }}
                         >
-                          {selectedSeal?.sealImage && <img src={selectedSeal.sealImage} alt="seal" draggable={false} />}
+                          {st.sealImage && <img src={st.sealImage} alt={st.sealName || 'seal'} draggable={false} />}
                           {cleanAsciiDate(st.dateStamp) && (
                             <div className="v5-seal-date-overlay" data-testid="seal-date-overlay">
                               {cleanAsciiDate(st.dateStamp)}
@@ -572,6 +589,14 @@ export function SealStudioModal({
                         </div>
                       );
                     })}
+
+                    {effectiveWatermark && (
+                      <div className="v5-seal-wm-preview" data-testid="seal-watermark-preview">
+                        <span>{effectiveWatermark}</span>
+                        <span>{effectiveWatermark}</span>
+                        <span>{effectiveWatermark}</span>
+                      </div>
+                    )}
 
                     {/* Right-edge visual guide when multi-page 骑缝章 is enabled */}
                     {isPdf && crossPage && pageCount >= 2 && selectedSeal?.sealImage && (
@@ -717,6 +742,28 @@ export function SealStudioModal({
                 )}
               </div>
             )}
+
+            <div className="v5-seal-cross-box">
+              <label className="checkbox small">
+                <input
+                  type="checkbox"
+                  checked={watermarkOn}
+                  onChange={(e) => setWatermarkOn(e.target.checked)}
+                  data-testid="seal-watermark-toggle"
+                />
+                证照防盗用斜向水印（支持中文）
+              </label>
+              {watermarkOn && (
+                <input
+                  className="input input-sm"
+                  style={{ marginTop: 4 }}
+                  value={watermarkCustom}
+                  onChange={(e) => setWatermarkCustom(e.target.value)}
+                  placeholder={`仅供${counterparty.trim() || '指定对象'}办理${purpose.trim() || '业务'}使用 · ${today()} · 复印无效`}
+                  data-testid="seal-watermark-text"
+                />
+              )}
+            </div>
           </div>
 
           <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '6px 0' }} />

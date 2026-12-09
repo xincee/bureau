@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_STATUS_LABEL,
-  api, today,
+  SAMPLE_STATUS_LABEL, api, today,
   type AdminItem, type AdminItemInput, type AdminItemMode, type AdminItemStatus, type AdminLog,
-  type AdminPhoneInput, type AdminPhoneStatus, type AdminSocialAccountInput, type AdminSocialStatus, type FileRow,
+  type AdminPhoneInput, type AdminPhoneStatus, type AdminSocialAccountInput, type AdminSocialStatus,
+  type FileRow, type SampleStatus,
 } from './api';
 import { processSealImage } from './sealCutout';
 import { attempt, Icon, Modal, toast } from './ui';
@@ -434,12 +435,14 @@ export function CheckoutModal({ item, onClose, onSaved }: { item: AdminItem; onC
   const [dueDate, setDueDate] = useState('');
   const [counterparty, setCounterparty] = useState('');
   const [trackingNo, setTrackingNo] = useState('');
+  const [sampleStatus, setSampleStatus] = useState<SampleStatus>('');
+  const [followUpDate, setFollowUpDate] = useState('');
   const [fileId, setFileId] = useState<number | null>(null);
   const [fileName, setFileName] = useState('');
   const [note, setNote] = useState('');
   const submit = async () => {
     const res = await attempt(
-      () => api.adminCheckoutItem({ itemId: item.id, qty, person, department, purpose, dueDate, counterparty, trackingNo, fileId, note }),
+      () => api.adminCheckoutItem({ itemId: item.id, qty, person, department, purpose, dueDate, counterparty, trackingNo, sampleStatus, followUpDate, fileId, note }),
       item.mode === 'reusable' ? '已登记借出' : '已登记领用出库',
     );
     if (res) {
@@ -485,6 +488,18 @@ export function CheckoutModal({ item, onClose, onSaved }: { item: AdminItem; onC
         </label>
         <label className="form-row grow"><span>快递单号（可选）</span>
           <input className="input mono" value={trackingNo} onChange={(e) => setTrackingNo(e.target.value)} placeholder="顺丰 / DHL 单号" data-testid="checkout-tracking" />
+        </label>
+      </div>
+      <div className="row gap">
+        <label className="form-row grow"><span>寄样状态（寄样时选填）</span>
+          <select className="input" value={sampleStatus} onChange={(e) => setSampleStatus(e.target.value as SampleStatus)} data-testid="checkout-sample-status">
+            {(Object.keys(SAMPLE_STATUS_LABEL) as SampleStatus[]).map((k) => (
+              <option key={k || 'none'} value={k}>{SAMPLE_STATUS_LABEL[k]}</option>
+            ))}
+          </select>
+        </label>
+        <label className="form-row grow"><span>跟进 / 催片提醒日</span>
+          <input className="input" type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} data-testid="checkout-followup" />
         </label>
       </div>
       <FilePickerField label="外带审批截图 / 快递面单（可选）" fileId={fileId} fileName={fileName} onPick={(f) => { setFileId(f.id); setFileName(f.name); }} placeholder="搜文枢内快递单/审批图…" />

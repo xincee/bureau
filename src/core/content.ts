@@ -118,6 +118,154 @@ export function decodeText(buf: Uint8Array): string {
   }
 }
 
+export interface SpreadsheetPreview {
+  sheets: { name: string; rows: string[][] }[];
+  truncated: boolean;
+}
+
+function parseDelimitedRows(text: string, sep: string, maxRows: number, maxCols: number): { rows: string[][]; truncated: boolean } {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cur = '';
+  let inQ = false;
+  let truncated = false;
+  const pushCell = () => {
+    if (row.length < maxCols) row.push(cur);
+    else truncated = true;
+    cur = '';
+  };
+  const pushRow = () => {
+    if (row.length === 1 && row[0] === '' && rows.length === 0) {
+      row = [];
+      return;
+    }
+    if (rows.length < maxRows) rows.push(row);
+    else truncated = true;
+    row = [];
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') inQ = false;
+      else cur += ch;
+      continue;
+    }
+    if (ch === '"') inQ = true;
+    else if (ch === sep) pushCell();
+    else if (ch === '\r') {
+      if (text[i + 1] === '\n') i++;
+      pushCell();
+      pushRow();
+      if (rows.length >= maxRows) {
+        truncated = true;
+        break;
+      }
+    } else if (ch === '\n') {
+      pushCell();
+      pushRow();
+      if (rows.length >= maxRows) {
+        truncated = true;
+        break;
+      }
+    } else cur += ch;
+  }
+  if ((cur !== '' || row.length > 0) && rows.length < maxRows) {
+    pushCell();
+    pushRow();
+  }
+  return { rows, truncated };
+}
+
+function colRefToIndex(ref: string): number {
+  const m = /^([A-Z]+)/i.exec(ref);
+  if (!m) return -1;
+  let n = 0;
+  for (const ch of m[1].toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+/** Parse CSV/TSV/XLSX/XLSM into structured per-sheet tables for QuickLook preview. */
+export function parseSpreadsheetPreview(buf: Uint8Array, ext: string, maxRows = 200, maxCols = 30): SpreadsheetPreview {
+  const e = ext.toLowerCase().replace(/^\./, '');
+  if (e === 'csv' || e === 'tsv') {
+    const { rows, truncated } = parseDelimitedRows(decodeText(buf), e === 'tsv' ? '\t' : ',', maxRows, maxCols);
+    return { sheets: [{ name: e.toUpperCase(), rows }], truncated };
+  }
+  const files = unzipSync(buf, { filter: (f) => /^xl\/(workbook\.xml|sharedStrings\.xml|worksheets\/sheet\d+\.xml)$/.test(f.name) });
+  const td = new TextDecoder('utf-8');
+
+  const shared: string[] = [];
+  if (files['xl/sharedStrings.xml']) {
+    const ssXml = td.decode(files['xl/sharedStrings.xml']);
+    for (const m of ssXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) {
+      const parts = [...m[1].matchAll(/<t(?:\s[^>]*)?>([^<]*)<\/t>/g)].map((x) => decodeXmlEntities(x[1]));
+      shared.push(parts.join(''));
+    }
+  }
+
+  const sheetNames: string[] = [];
+  if (files['xl/workbook.xml']) {
+    const wbXml = td.decode(files['xl/workbook.xml']);
+    for (const m of wbXml.matchAll(/<sheet\b[^>]*\bname="([^"]+)"[^>]*\/?>/g)) {
+      sheetNames.push(decodeXmlEntities(m[1]));
+    }
+  }
+
+  const sheetPaths = sortedParts(Object.keys(files), /^xl\/worksheets\/sheet\d+\.xml$/);
+  const sheets: { name: string; rows: string[][] }[] = [];
+  let truncated = false;
+
+  sheetPaths.forEach((sp, idx) => {
+    const xml = td.decode(files[sp]);
+    const rows: string[][] = [];
+    for (const rm of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+      if (rows.length >= maxRows) {
+        truncated = true;
+        break;
+      }
+      const rowCells: string[] = [];
+      let maxSeenCol = -1;
+      for (const cm of rm[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
+        const attrs = cm[1];
+        const body = cm[2];
+        const ref = /\br="([A-Z]+\d+)"/i.exec(attrs)?.[1] ?? '';
+        const col = ref ? colRefToIndex(ref) : rowCells.length;
+        if (col < 0 || col >= maxCols) {
+          if (col >= maxCols) truncated = true;
+          continue;
+        }
+        const typeAttr = /\bt="([^"]+)"/i.exec(attrs)?.[1] ?? '';
+        let val = '';
+        if (typeAttr === 'inlineStr') {
+          val = [...body.matchAll(/<t(?:\s[^>]*)?>([^<]*)<\/t>/g)].map((x) => decodeXmlEntities(x[1])).join('');
+        } else {
+          const v = /<v(?:\s[^>]*)?>([^<]*)<\/v>/.exec(body)?.[1] ?? '';
+          if (typeAttr === 's') {
+            val = shared[Number(v)] ?? '';
+          } else if (typeAttr === 'b') {
+            val = v === '1' ? 'TRUE' : 'FALSE';
+          } else {
+            val = decodeXmlEntities(v);
+          }
+        }
+        while (rowCells.length <= col) rowCells.push('');
+        rowCells[col] = val;
+        if (col > maxSeenCol) maxSeenCol = col;
+      }
+      if (maxSeenCol >= 0 || rowCells.length) rows.push(rowCells);
+    }
+    const maxW = rows.reduce((m, r) => Math.max(m, r.length), 0);
+    for (const r of rows) while (r.length < maxW) r.push('');
+    sheets.push({ name: sheetNames[idx] || `Sheet${idx + 1}`, rows });
+  });
+
+  if (!sheets.length) sheets.push({ name: 'Sheet1', rows: [] });
+  return { sheets, truncated };
+}
+
 export function htmlText(s: string): string {
   return decodeXmlEntities(s.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' '));
 }

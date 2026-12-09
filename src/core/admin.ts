@@ -2,9 +2,9 @@ import crypto from 'node:crypto';
 import type { SqlValue } from 'sql.js';
 import {
   ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_LOG_ACTION_LABEL, ADMIN_PHONE_STATUS_LABEL,
-  ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, formatAdminLogAction,
+  ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, SAMPLE_STATUS_LABEL, formatAdminLogAction, normalizeSampleStatus,
   type AdminItemMode, type AdminItemStatus, type AdminLogAction, type AdminPhoneStatus,
-  type AdminSocialStatus, type SealMeta, type SealMode,
+  type AdminSocialStatus, type SampleStatus, type SealMeta, type SealMode,
 } from './adminMeta';
 import { daysBetween, isYmd, ymd } from './reminders';
 import type { Store } from './store';
@@ -16,8 +16,8 @@ import type { Store } from './store';
  * - Per-person handover checklist & seal usage audit ledger export.
  */
 
-export type { AdminItemMode, AdminItemStatus, AdminLogAction, AdminPhoneStatus, AdminSocialStatus, SealMeta, SealMode };
-export { ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_LOG_ACTION_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, formatAdminLogAction };
+export type { AdminItemMode, AdminItemStatus, AdminLogAction, AdminPhoneStatus, AdminSocialStatus, SampleStatus, SealMeta, SealMode };
+export { ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_LOG_ACTION_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS, ADMIN_SOCIAL_STATUS_LABEL, SAMPLE_STATUS_LABEL, formatAdminLogAction };
 
 const SEAL_PIN_SALT = 'suku:admin-seal:v1:';
 const MAX_SEAL_IMAGE_LEN = 2_800_000;
@@ -116,6 +116,8 @@ export interface AdminLog {
   counterparty: string;
   trackingNo: string;
   sealMeta: SealMeta | null;
+  sampleStatus: SampleStatus;
+  followUpDate: string;
   createdAt: number;
 }
 
@@ -130,6 +132,8 @@ export interface CheckoutInput {
   fileId?: number | null;
   counterparty?: string;
   trackingNo?: string;
+  sampleStatus?: SampleStatus;
+  followUpDate?: string;
   batchId?: string;
 }
 
@@ -159,6 +163,10 @@ export interface RecordSealInput {
   pages?: number[];
   sourceFileId?: number | null;
   sourceFileName?: string;
+  outputSha256?: string;
+  auditCode?: string;
+  watermarkText?: string;
+  extraSeals?: { id: number; name: string }[];
   fileId?: number | null;
   sealPin?: string;
   note?: string;
@@ -479,7 +487,19 @@ export function deleteAdminItem(store: Store, id: number) {
 
 export function listAdminLogs(
   store: Store,
-  opts: { itemId?: number; person?: string; onlyOpenLoans?: boolean; action?: AdminLogAction; category?: string; batchId?: string; limit?: number } = {},
+  opts: {
+    itemId?: number;
+    person?: string;
+    onlyOpenLoans?: boolean;
+    action?: AdminLogAction;
+    category?: string;
+    batchId?: string;
+    counterparty?: string;
+    trackingNo?: string;
+    q?: string;
+    onlySamples?: boolean;
+    limit?: number;
+  } = {},
 ): AdminLog[] {
   const where: string[] = [];
   const params: SqlValue[] = [];
@@ -505,6 +525,24 @@ export function listAdminLogs(
   if (opts.batchId) {
     where.push('l.batch_id = ?');
     params.push(opts.batchId);
+  }
+  if (opts.counterparty?.trim()) {
+    where.push('lower(l.counterparty) LIKE ?');
+    params.push(`%${opts.counterparty.trim().toLowerCase()}%`);
+  }
+  if (opts.trackingNo?.trim()) {
+    where.push('lower(l.tracking_no) LIKE ?');
+    params.push(`%${opts.trackingNo.trim().toLowerCase()}%`);
+  }
+  if (opts.onlySamples) {
+    where.push("(l.counterparty <> '' OR l.tracking_no <> '' OR l.sample_status <> '')");
+  }
+  if (opts.q?.trim()) {
+    const qq = `%${opts.q.trim().toLowerCase()}%`;
+    where.push(
+      '(lower(l.counterparty) LIKE ? OR lower(l.tracking_no) LIKE ? OR lower(l.person) LIKE ? OR lower(l.purpose) LIKE ? OR lower(l.note) LIKE ? OR lower(i.name) LIKE ? OR lower(i.code) LIKE ? OR lower(l.file_name) LIKE ?)',
+    );
+    params.push(qq, qq, qq, qq, qq, qq, qq, qq);
   }
   const sql = `SELECT l.*, i.name AS item_name, i.code AS item_code, i.category AS item_category, i.unit AS item_unit, i.mode AS item_mode, f.name AS live_fname
     FROM admin_logs l
@@ -544,6 +582,8 @@ export function listAdminLogs(
       counterparty: String(r.counterparty ?? ''),
       trackingNo: String(r.tracking_no ?? ''),
       sealMeta: parseSealMeta(r.seal_meta),
+      sampleStatus: normalizeSampleStatus(r.sample_status),
+      followUpDate: String(r.follow_up_date ?? ''),
       createdAt: Number(r.created_at ?? 0),
     };
   });
@@ -561,13 +601,15 @@ function checkoutOneInTx(store: Store, input: CheckoutInput, now: number, batchI
   const unit = String(item.unit || '件');
   if (qty > avail) throw new Error(`「${String(item.name)}」当前在库仅剩 ${avail}${unit}，不足以领用 ${qty}${unit}`);
   const dueDate = normalizeDateField(input.dueDate, '预计归还日期');
+  const sampleStatus = normalizeSampleStatus(input.sampleStatus);
+  const followUpDate = normalizeDateField(input.followUpDate, '寄样跟进日');
   const { fileId, fileName } = resolveFileName(store, input.fileId);
   const nextAvail = avail - qty;
   // Never overwrite admin_items.custodian on temporary checkout: temporary borrowers are tracked on admin_logs.
   store.db.run('UPDATE admin_items SET available_qty = ?, updated_at = ? WHERE id = ?', [nextAvail, now, input.itemId]);
   store.db.run(
-    `INSERT INTO admin_logs (item_id, action, qty, person, department, purpose, due_date, returned_qty, note, file_id, file_name, batch_id, counterparty, tracking_no, created_at)
-     VALUES (?, 'checkout', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO admin_logs (item_id, action, qty, person, department, purpose, due_date, returned_qty, note, file_id, file_name, batch_id, counterparty, tracking_no, sample_status, follow_up_date, created_at)
+     VALUES (?, 'checkout', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       input.itemId,
       qty,
@@ -581,6 +623,8 @@ function checkoutOneInTx(store: Store, input: CheckoutInput, now: number, batchI
       clean(batchId, 60),
       clean(input.counterparty, 120),
       clean(input.trackingNo, 80),
+      sampleStatus,
+      followUpDate,
       now,
     ],
   );
@@ -795,6 +839,10 @@ export function recordSealUsage(store: Store, input: RecordSealInput): { item: A
     pages: input.pages?.filter((n) => Number.isInteger(n) && n > 0),
     sourceFileId: input.sourceFileId ?? undefined,
     sourceFileName: input.sourceFileName ? clean(input.sourceFileName, 160) : undefined,
+    outputSha256: clean(input.outputSha256, 80) || undefined,
+    auditCode: clean(input.auditCode, 40) || undefined,
+    watermarkText: clean(input.watermarkText, 120) || undefined,
+    extraSeals: input.extraSeals?.length ? input.extraSeals : undefined,
   };
   const { fileId, fileName } = resolveFileName(store, input.fileId);
   const now = Date.now();
@@ -911,14 +959,20 @@ function buildCsv(headers: string[], rows: unknown[][]): string {
   return `\uFEFF${lines.join('\n')}`;
 }
 
+export function verifySealFileHash(store: Store, sha256: string): AdminLog[] {
+  const target = String(sha256 ?? '').trim().toLowerCase();
+  if (!target) return [];
+  return sealLedgerLogs(store).filter((l) => l.action === 'seal' && (l.sealMeta?.outputSha256 ?? '').toLowerCase() === target);
+}
+
 export function exportSealLedgerMarkdown(store: Store, opts: { itemId?: number } = {}): string {
   const all = sealLedgerLogs(store, opts);
   const lines = [
     `# 公章与证照用印 / 外带审计台账`,
     `导出时间：${ymd()} · 共 ${all.length} 条记录`,
     '',
-    '| 时间 | 印章 / 证照 | 方式 | 申请人 | 对方单位 | 事由 / 批准人 | 份数 / 骑缝 | 关联留档文件 |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| 时间 | 印章 / 证照 | 方式 | 申请人 | 对方单位 | 事由 / 批准人 | 份数 / 骑缝 | 防伪编号 | 关联留档文件 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const l of all) {
     const modeLabel = formatAdminLogAction(l.action, l.itemMode, l.sealMeta?.mode);
@@ -927,12 +981,13 @@ export function exportSealLedgerMarkdown(store: Store, opts: { itemId?: number }
       l.action === 'seal'
         ? `${l.sealMeta?.copies ?? l.qty} 份${l.sealMeta?.crossPage ? ' · 含骑缝' : ''}`
         : `${l.qty}${l.itemUnit}${l.dueDate ? ` · 应还 ${l.dueDate}` : ''}`;
+    const sealNames = [l.itemName, ...(l.sealMeta?.extraSeals ?? []).map((x) => x.name)].join(' + ');
     const cell = (v: string) => (v || '—').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
     lines.push(
-      `| ${fmtTimestamp(l.createdAt)} | ${cell(l.itemName)} | ${modeLabel} | ${cell(l.person)} | ${cell(l.counterparty)} | ${cell(approverPart)} | ${copyPart} | ${cell(l.fileName)} |`,
+      `| ${fmtTimestamp(l.createdAt)} | ${cell(sealNames)} | ${modeLabel} | ${cell(l.person)} | ${cell(l.counterparty)} | ${cell(approverPart)} | ${copyPart} | ${cell(l.sealMeta?.auditCode ?? '')} | ${cell(l.fileName)} |`,
     );
   }
-  if (!all.length) lines.push('| — | 暂无记录 | — | — | — | — | — | — |');
+  if (!all.length) lines.push('| — | 暂无记录 | — | — | — | — | — | — | — |');
   return lines.join('\n');
 }
 
@@ -941,7 +996,7 @@ export function exportSealLedgerCsv(store: Store, opts: { itemId?: number } = {}
   const headers = ['时间', '印章/证照', '方式', '申请人', '部门', '对方单位', '事由', '批准人', '份数', '含骑缝', '留档文件', '备注'];
   const rows = all.map((l) => [
     fmtTimestamp(l.createdAt),
-    l.itemName,
+    [l.itemName, ...(l.sealMeta?.extraSeals ?? []).map((x) => x.name)].join(' + '),
     formatAdminLogAction(l.action, l.itemMode, l.sealMeta?.mode),
     l.person,
     l.department,
@@ -951,7 +1006,7 @@ export function exportSealLedgerCsv(store: Store, opts: { itemId?: number } = {}
     l.action === 'seal' ? (l.sealMeta?.copies ?? l.qty) : l.qty,
     l.action === 'seal' ? (l.sealMeta?.crossPage ? '是' : '否') : '',
     l.fileName,
-    l.note,
+    [l.note, l.sealMeta?.auditCode ? `防伪:${l.sealMeta.auditCode}` : '', l.sealMeta?.watermarkText ? `水印:${l.sealMeta.watermarkText}` : ''].filter(Boolean).join(' · '),
   ]);
   return buildCsv(headers, rows);
 }
@@ -984,7 +1039,11 @@ export function exportAdminItemsCsv(store: Store): string {
 // ------------------------------------------------------------------ Work Phones & Nested Social Accounts
 
 export function listAdminPhones(store: Store, filter: { q?: string; status?: string; platform?: string; holder?: string } = {}): AdminPhone[] {
-  const pubRows = store.all<Row>("SELECT platform, account, COUNT(*) AS n FROM publish_records WHERE account <> '' GROUP BY lower(platform), lower(account)");
+  const pubById = new Map<number, number>();
+  for (const r of store.all<Row>('SELECT pm.account_id, COUNT(*) AS n FROM publish_meta pm JOIN publish_records p ON p.id = pm.publish_id WHERE pm.account_id IS NOT NULL GROUP BY pm.account_id')) {
+    pubById.set(Number(r.account_id), Number(r.n ?? 0));
+  }
+  const pubRows = store.all<Row>("SELECT p.platform, p.account, COUNT(*) AS n FROM publish_records p LEFT JOIN publish_meta pm ON pm.publish_id = p.id WHERE pm.account_id IS NULL AND p.account <> '' GROUP BY lower(p.platform), lower(p.account)");
   const pubMap = new Map<string, number>();
   for (const r of pubRows) {
     pubMap.set(`${String(r.platform ?? '').toLowerCase()}::${String(r.account ?? '').toLowerCase()}`, Number(r.n ?? 0));
@@ -992,17 +1051,18 @@ export function listAdminPhones(store: Store, filter: { q?: string; status?: str
 
   const accByPhone = new Map<number, AdminSocialAccount[]>();
   for (const r of store.all<Row>('SELECT * FROM admin_social_accounts ORDER BY id ASC')) {
+    const id = Number(r.id);
     const phoneId = Number(r.phone_id);
     const platform = String(r.platform);
     const accountName = String(r.account_name);
     const handle = String(r.handle ?? '');
     const keyName = `${platform.toLowerCase()}::${accountName.toLowerCase()}`;
     const keyHandle = handle ? `${platform.toLowerCase()}::${handle.toLowerCase()}` : '';
-    const publishCount = (pubMap.get(keyName) ?? 0) + (keyHandle && keyHandle !== keyName ? (pubMap.get(keyHandle) ?? 0) : 0);
+    const publishCount = (pubById.get(id) ?? 0) + (pubMap.get(keyName) ?? 0) + (keyHandle && keyHandle !== keyName ? (pubMap.get(keyHandle) ?? 0) : 0);
     const st = String(r.status || 'active');
     const status: AdminSocialStatus = st === 'warming' || st === 'limited' || st === 'banned' || st === 'handover' ? st : 'active';
     const acc: AdminSocialAccount = {
-      id: Number(r.id),
+      id,
       phoneId,
       platform,
       accountName,
@@ -1186,22 +1246,42 @@ export function deleteAdminSocialAccount(store: Store, id: number) {
   store.run('DELETE FROM admin_social_accounts WHERE id = ?', [id]);
 }
 
-export function listSocialAccountSuggestions(store: Store, platform?: string): { platform: string; accountName: string; handle: string; phoneNumber: string; brand: string }[] {
+export interface SocialAccountSuggestion {
+  id: number;
+  platform: string;
+  accountName: string;
+  handle: string;
+  phoneNumber: string;
+  brand: string;
+  status: AdminSocialStatus;
+  phoneStatus: AdminPhoneStatus;
+  operator: string;
+}
+
+export function listSocialAccountSuggestions(store: Store, platform?: string): SocialAccountSuggestion[] {
   const rows = platform?.trim()
     ? store.all<Row>(
-        'SELECT a.platform, a.account_name, a.handle, a.brand, p.phone_number FROM admin_social_accounts a JOIN admin_phones p ON p.id = a.phone_id WHERE lower(a.platform) = lower(?) ORDER BY a.account_name',
+        'SELECT a.id, a.platform, a.account_name, a.handle, a.brand, a.status, a.operator, p.phone_number, p.status AS phone_status FROM admin_social_accounts a JOIN admin_phones p ON p.id = a.phone_id WHERE lower(a.platform) = lower(?) ORDER BY a.account_name',
         [platform.trim()],
       )
     : store.all<Row>(
-        'SELECT a.platform, a.account_name, a.handle, a.brand, p.phone_number FROM admin_social_accounts a JOIN admin_phones p ON p.id = a.phone_id ORDER BY a.platform, a.account_name',
+        'SELECT a.id, a.platform, a.account_name, a.handle, a.brand, a.status, a.operator, p.phone_number, p.status AS phone_status FROM admin_social_accounts a JOIN admin_phones p ON p.id = a.phone_id ORDER BY a.platform, a.account_name',
       );
-  return rows.map((r) => ({
-    platform: String(r.platform),
-    accountName: String(r.account_name),
-    handle: String(r.handle ?? ''),
-    phoneNumber: String(r.phone_number ?? ''),
-    brand: String(r.brand ?? ''),
-  }));
+  return rows.map((r) => {
+    const st = String(r.status || 'active');
+    const pst = String(r.phone_status || 'active');
+    return {
+      id: Number(r.id),
+      platform: String(r.platform),
+      accountName: String(r.account_name),
+      handle: String(r.handle ?? ''),
+      phoneNumber: String(r.phone_number ?? ''),
+      brand: String(r.brand ?? ''),
+      status: st === 'warming' || st === 'limited' || st === 'banned' || st === 'handover' ? st : 'active',
+      phoneStatus: pst === 'idle' || pst === 'suspended' || pst === 'canceled' ? pst : 'active',
+      operator: String(r.operator ?? ''),
+    };
+  });
 }
 
 // ------------------------------------------------------------------ Summary & Handover
@@ -1295,4 +1375,195 @@ export function buildPersonHandover(store: Store, personInput: string): PersonHa
   }
 
   return { person, openLoans, custodianItems, phones, operatedAccounts, markdown: lines.join('\n') };
+}
+
+export function updateAdminLogSample(
+  store: Store,
+  logId: number,
+  patch: { sampleStatus?: SampleStatus; followUpDate?: string; trackingNo?: string; counterparty?: string; note?: string },
+): AdminLog {
+  const existing = store.get<Row>('SELECT id FROM admin_logs WHERE id = ?', [logId]);
+  if (!existing) throw new Error('领用/寄样记录不存在');
+  const sets: string[] = [];
+  const params: SqlValue[] = [];
+  if (patch.sampleStatus !== undefined) {
+    sets.push('sample_status = ?');
+    params.push(normalizeSampleStatus(patch.sampleStatus));
+  }
+  if (patch.followUpDate !== undefined) {
+    sets.push('follow_up_date = ?');
+    params.push(normalizeDateField(patch.followUpDate, '寄样跟进日'));
+  }
+  if (patch.trackingNo !== undefined) {
+    sets.push('tracking_no = ?');
+    params.push(clean(patch.trackingNo, 80));
+  }
+  if (patch.counterparty !== undefined) {
+    sets.push('counterparty = ?');
+    params.push(clean(patch.counterparty, 120));
+  }
+  if (patch.note !== undefined) {
+    sets.push('note = ?');
+    params.push(clean(patch.note, 300));
+  }
+  if (sets.length) {
+    params.push(logId);
+    store.run(`UPDATE admin_logs SET ${sets.join(', ')} WHERE id = ?`, params);
+  }
+  const updated = listAdminLogs(store, { limit: 500 }).find((l) => l.id === logId);
+  if (!updated) throw new Error('读取更新后的记录失败');
+  return updated;
+}
+
+export interface CounterpartyDossier {
+  name: string;
+  sampleLogs: AdminLog[];
+  sealLogs: AdminLog[];
+  files: { id: number; name: string; path: string; kind: string; mtime: number }[];
+  publishRecords: { id: number; platform: string; account: string; brand: string; date: string; status: string; fileId: number | null; fileName: string; note: string }[];
+  activeSampleCount: number;
+  lastActivityAt: number;
+}
+
+export function listCounterpartyDossiers(store: Store, q?: string): CounterpartyDossier[] {
+  const allLogs = listAdminLogs(store, { limit: 500 });
+  const byKey = new Map<string, { name: string; sampleLogs: AdminLog[]; sealLogs: AdminLog[]; lastAt: number }>();
+  for (const l of allLogs) {
+    const cp = l.counterparty.trim();
+    if (!cp) continue;
+    const key = cp.toLowerCase();
+    let g = byKey.get(key);
+    if (!g) {
+      g = { name: cp, sampleLogs: [], sealLogs: [], lastAt: 0 };
+      byKey.set(key, g);
+    }
+    if (l.action === 'seal') g.sealLogs.push(l);
+    else g.sampleLogs.push(l);
+    if (l.createdAt > g.lastAt) g.lastAt = l.createdAt;
+  }
+  if (!byKey.size) return [];
+
+  const fvRows = store.all<Row>(
+    `SELECT fv.file_id, lower(trim(fv.value)) AS val, f.name, f.path, f.kind, f.mtime
+     FROM field_values fv
+     JOIN fields fd ON fd.id = fv.field_id
+     JOIN files f ON f.id = fv.file_id
+     WHERE fd.name IN ('客户', '对方', '收件方', '达人', '订单号', '快递单号') AND trim(COALESCE(fv.value, '')) <> ''`,
+  );
+  const pubRows = store.all<Row>(
+    "SELECT p.id, p.file_id, p.file_name, p.platform, p.account, COALESCE(pm.brand, '') AS brand, p.publish_date, p.status, p.note FROM publish_records p LEFT JOIN publish_meta pm ON pm.publish_id = p.id ORDER BY p.id DESC",
+  );
+
+  const fileMeta = new Map<number, { id: number; name: string; path: string; kind: string; mtime: number }>();
+  for (const r of store.all<Row>('SELECT id, name, path, kind, mtime FROM files')) {
+    fileMeta.set(Number(r.id), {
+      id: Number(r.id),
+      name: String(r.name ?? ''),
+      path: String(r.path ?? ''),
+      kind: String(r.kind ?? ''),
+      mtime: Number(r.mtime ?? 0),
+    });
+  }
+
+  let out: CounterpartyDossier[] = [];
+  for (const [key, g] of byKey.entries()) {
+    const fileMap = new Map<number, { id: number; name: string; path: string; kind: string; mtime: number }>();
+    const trackSet = new Set<string>();
+    for (const l of [...g.sampleLogs, ...g.sealLogs]) {
+      if (l.fileId && fileMeta.has(l.fileId)) fileMap.set(l.fileId, fileMeta.get(l.fileId)!);
+      const t = l.trackingNo.trim().toLowerCase();
+      if (t) trackSet.add(t);
+    }
+    for (const fv of fvRows) {
+      const val = String(fv.val ?? '');
+      if (!val) continue;
+      if (val.includes(key) || trackSet.has(val)) {
+        const fid = Number(fv.file_id);
+        fileMap.set(fid, {
+          id: fid,
+          name: String(fv.name ?? ''),
+          path: String(fv.path ?? ''),
+          kind: String(fv.kind ?? ''),
+          mtime: Number(fv.mtime ?? 0),
+        });
+      }
+    }
+    const publishRecords: CounterpartyDossier['publishRecords'] = [];
+    for (const pr of pubRows) {
+      const fid = pr.file_id === null || pr.file_id === undefined ? null : Number(pr.file_id);
+      const textHit = `${String(pr.note ?? '')} ${String(pr.account ?? '')} ${String(pr.brand ?? '')} ${String(pr.file_name ?? '')}`.toLowerCase();
+      if ((fid && fileMap.has(fid)) || textHit.includes(key)) {
+        publishRecords.push({
+          id: Number(pr.id),
+          platform: String(pr.platform ?? ''),
+          account: String(pr.account ?? ''),
+          brand: String(pr.brand ?? ''),
+          date: String(pr.publish_date ?? ''),
+          status: String(pr.status ?? ''),
+          fileId: fid,
+          fileName: String(pr.file_name ?? ''),
+          note: String(pr.note ?? ''),
+        });
+      }
+    }
+    const activeSampleCount = g.sampleLogs.filter(
+      (l) => l.action === 'checkout' && (l.sampleStatus === 'shipped' || l.sampleStatus === 'delivered' || l.sampleStatus === 'awaiting_content'),
+    ).length;
+    out.push({
+      name: g.name,
+      sampleLogs: g.sampleLogs,
+      sealLogs: g.sealLogs,
+      files: [...fileMap.values()],
+      publishRecords,
+      activeSampleCount,
+      lastActivityAt: g.lastAt,
+    });
+  }
+
+  const qq = clean(q).toLowerCase();
+  if (qq) {
+    out = out.filter((d) =>
+      [
+        d.name,
+        ...d.sampleLogs.map((l) => `${l.itemName} ${l.trackingNo} ${l.person} ${l.purpose} ${l.note}`),
+        ...d.sealLogs.map((l) => `${l.itemName} ${l.purpose} ${l.sealMeta?.auditCode ?? ''}`),
+        ...d.files.map((f) => f.name),
+        ...d.publishRecords.map((p) => `${p.platform} ${p.account} ${p.brand} ${p.note}`),
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(qq),
+    );
+  }
+  return out.sort((a, b) => b.activeSampleCount - a.activeSampleCount || b.lastActivityAt - a.lastActivityAt || a.name.localeCompare(b.name, 'zh'));
+}
+
+export function exportAdminPhonesCsv(
+  store: Store,
+  filter: { q?: string; status?: string; platform?: string; holder?: string } = {},
+): string {
+  const phones = listAdminPhones(store, filter);
+  const headers = [
+    '手机号', '卡别名', '运营商', '地区', '状态', '保管人', '所在设备', '续费日',
+    '社媒平台', '社媒账号', 'Handle', '品牌', '运营人', '账号状态', '粉丝数', '累计排期数', '绑定邮箱', '备注',
+  ];
+  const rows: unknown[][] = [];
+  for (const p of phones) {
+    const phoneStatus = ADMIN_PHONE_STATUS_LABEL[p.status] ?? p.status;
+    if (!p.accounts.length) {
+      rows.push([
+        p.phoneNumber, p.label, p.carrier, p.region, phoneStatus, p.holder, p.deviceLabel, p.renewDate,
+        '', '', '', '', '', '', '', 0, '', p.note,
+      ]);
+      continue;
+    }
+    for (const a of p.accounts) {
+      rows.push([
+        p.phoneNumber, p.label, p.carrier, p.region, phoneStatus, p.holder, p.deviceLabel, p.renewDate,
+        a.platform, a.accountName, a.handle, a.brand, a.operator, ADMIN_SOCIAL_STATUS_LABEL[a.status] ?? a.status,
+        a.followers, a.publishCount, a.boundEmail, a.note || p.note,
+      ]);
+    }
+  }
+  return buildCsv(headers, rows);
 }

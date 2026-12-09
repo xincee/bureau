@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, fmtDate, type FileRow, type VaultEntry, type VaultEntrySummary, type VaultStatus } from './api';
 import { attempt, confirmDialog, Icon, Modal, toast } from './ui';
+import { useLocale } from './i18n';
 
 type Detail = VaultEntry & { files: { id: number; name: string }[] };
 
 function Strength({ pw }: { pw: string }) {
+  const { bi } = useLocale();
   const [s, setS] = useState<{ label: string; bits: number } | null>(null);
   useEffect(() => {
     if (!pw) return setS(null);
@@ -13,10 +15,11 @@ function Strength({ pw }: { pw: string }) {
   }, [pw]);
   if (!s) return null;
   const pct = Math.min(100, Math.round((s.bits / 100) * 100));
-  return <div className="strength"><div className={`strength-bar s-${s.label}`} style={{ width: `${pct}%` }} /><span>强度：{s.label}</span></div>;
+  return <div className="strength"><div className={`strength-bar s-${s.label}`} style={{ width: `${pct}%` }} /><span>{bi('强度：', 'Strength: ')}{s.label}</span></div>;
 }
 
 export function VaultView({ onSelectFile, selectedFile }: { onSelectFile: (id: number) => void; selectedFile: FileRow | null }) {
+  const { bi } = useLocale();
   const [st, setSt] = useState<VaultStatus | null>(null);
   const load = async () => setSt(await api.vaultStatus());
   useEffect(() => {
@@ -24,7 +27,7 @@ export function VaultView({ onSelectFile, selectedFile }: { onSelectFile: (id: n
     return window.suku.on((e) => {
       if (e.type === 'vault-locked') {
         void load();
-        if (e.auto) toast('密码库已自动锁定', 'info');
+        if (e.auto) toast(bi('密码库已自动锁定', 'Vault auto-locked'), 'info');
       }
     });
   }, []);
@@ -36,7 +39,7 @@ export function VaultView({ onSelectFile, selectedFile }: { onSelectFile: (id: n
       void api.vaultTouch();
     }
   };
-  if (!st) return <div className="page"><div className="muted">加载中…</div></div>;
+  if (!st) return <div className="page"><div className="muted">{bi('加载中…', 'Loading…')}</div></div>;
   return (
     <div className="page vault-page" data-testid="vault" onMouseMove={touch} onKeyDown={touch}>
       {st.unlocked ? <VaultOpen st={st} onLocked={load} onSelectFile={onSelectFile} selectedFile={selectedFile} /> : <VaultLocked st={st} onOpened={load} />}
@@ -45,6 +48,7 @@ export function VaultView({ onSelectFile, selectedFile }: { onSelectFile: (id: n
 }
 
 function VaultLocked({ st, onOpened }: { st: VaultStatus; onOpened: () => void }) {
+  const { bi } = useLocale();
   const [mode, setMode] = useState<'open' | 'create'>(st.exists ? 'open' : 'create');
   const [file, setFile] = useState(st.file ?? '');
   const [pw, setPw] = useState('');
@@ -54,7 +58,7 @@ function VaultLocked({ st, onOpened }: { st: VaultStatus; onOpened: () => void }
     setBusy(true);
     const ok = mode === 'open'
       ? await attempt(() => api.vaultOpen(file, pw))
-      : pw !== pw2 ? (toast('两次输入的主密码不一样', 'error'), undefined) : await attempt(() => api.vaultCreate(file, pw), '密码库已创建');
+      : pw !== pw2 ? (toast(bi('两次输入的主密码不一样', 'Passphrases do not match'), 'error'), undefined) : await attempt(() => api.vaultCreate(file, pw), bi('密码库已创建', 'Vault created'));
     setBusy(false);
     setPw('');
     setPw2('');
@@ -63,34 +67,35 @@ function VaultLocked({ st, onOpened }: { st: VaultStatus; onOpened: () => void }
   return (
     <div className="vault-lock">
       <div className="vault-icon"><Icon name="lock" size={34} /></div>
-      <h2>{mode === 'open' ? '解锁密码库' : '新建密码库'}</h2>
-      <p className="muted">密码库是标准的 KeePass（.kdbx）文件，可以用 KeePassXC、KeePass 打开。文枢不保存主密码，{mode === 'create' ? <b>主密码忘了就无法找回</b> : '闲置一段时间会自动锁定'}。</p>
+      <h2>{mode === 'open' ? bi('解锁密码库', 'Unlock Password Vault') : bi('新建密码库', 'Create Password Vault')}</h2>
+      <p className="muted small">{bi('标准 KeePass (.kdbx) 离线加密库 · ', 'Standard KeePass (.kdbx) vault · ')}{mode === 'create' ? <b>{bi('主密码不可找回', 'passphrase unrecoverable')}</b> : bi('闲置自动锁定', 'auto-locks when idle')}.</p>
       <div className="form-row">
-        <span>文件</span>
+        <span>{bi('文件', 'Vault File')}</span>
         <div className="row gap">
           <input className="input grow" value={file} onChange={(e) => setFile(e.target.value)} data-testid="vault-file" />
-          <button className="btn" onClick={async () => { const r = await api.vaultPickFile(mode); if (r) setFile(r); }}>浏览…</button>
+          <button className="btn" onClick={async () => { const r = await api.vaultPickFile(mode); if (r) setFile(r); }}>{bi('浏览…', 'Browse…')}</button>
         </div>
       </div>
-      <label className="form-row"><span>主密码{mode === 'create' ? '（至少 8 位，建议用一句话）' : ''}</span>
+      <label className="form-row"><span>{bi('主密码', 'Master Passphrase')}{mode === 'create' ? bi('（至少 8 位，建议用一句话）', ' (at least 8 characters)') : ''}</span>
         <input className="input" type="password" value={pw} autoFocus onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && mode === 'open' && void submit()} data-testid="vault-master" />
       </label>
       {mode === 'create' && (
         <>
           <Strength pw={pw} />
-          <label className="form-row"><span>再输一遍</span><input className="input" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void submit()} data-testid="vault-master2" /></label>
+          <label className="form-row"><span>{bi('再输一遍', 'Confirm Passphrase')}</span><input className="input" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void submit()} data-testid="vault-master2" /></label>
         </>
       )}
       <div className="row gap center" style={{ marginTop: 8 }}>
-        <button className="btn btn-primary" disabled={busy || !pw || !file} onClick={submit} data-testid="vault-submit">{busy ? <><span className="spinner" /> 处理中…</> : mode === 'open' ? '解锁' : '创建密码库'}</button>
+        <button className="btn btn-primary" disabled={busy || !pw || !file} onClick={submit} data-testid="vault-submit">{busy ? <><span className="spinner" /> {bi('处理中…', 'Working…')}</> : mode === 'open' ? bi('解锁', 'Unlock') : bi('创建密码库', 'Create Vault')}</button>
         <div className="spacer" />
-        {mode === 'open' ? <button className="link" onClick={() => setMode('create')}>新建一个密码库</button> : <button className="link" onClick={() => setMode('open')}>打开已有的 KeePass 文件</button>}
+        {mode === 'open' ? <button className="link" onClick={() => setMode('create')}>{bi('新建一个密码库', 'Create a new vault')}</button> : <button className="link" onClick={() => setMode('open')}>{bi('打开已有的 KeePass 文件', 'Open existing .kdbx')}</button>}
       </div>
     </div>
   );
 }
 
 function VaultOpen({ st, onLocked, onSelectFile, selectedFile }: { st: VaultStatus; onLocked: () => void; onSelectFile: (id: number) => void; selectedFile: FileRow | null }) {
+  const { bi } = useLocale();
   const [q, setQ] = useState('');
   const [list, setList] = useState<VaultEntrySummary[]>([]);
   const [cur, setCur] = useState<string | null>(null);
@@ -112,26 +117,26 @@ function VaultOpen({ st, onLocked, onSelectFile, selectedFile }: { st: VaultStat
     <div className="vault-open">
       <div className="row between center">
         <div>
-          <h2>密码保险箱 <span className="muted small">{st.file}</span></h2>
-          <p className="muted">复制的密码 {st.clipboardSeconds} 秒后自动从剪贴板清除；{st.idleMinutes} 分钟不操作、锁屏或睡眠时自动锁定。</p>
+          <h2>{bi('密码保险箱', 'Password Vault')} <span className="muted small">{st.file}</span></h2>
+          <p className="muted small">{bi(`剪贴板 ${st.clipboardSeconds} 秒清除 · 闲置 ${st.idleMinutes} 分钟自动锁定`, `Clipboard clears in ${st.clipboardSeconds}s · Auto-locks after ${st.idleMinutes}m`)}</p>
         </div>
         <div className="row gap">
-          <button className="btn" onClick={() => setChanging(true)}>修改主密码</button>
-          <button className="btn" onClick={lock} data-testid="vault-lock"><Icon name="lock" size={14} /> 锁定</button>
-          <button className="btn btn-primary" onClick={() => { setCur(null); setEditing({ title: '', username: '', url: '', notes: '', linkedFiles: selectedFile ? [selectedFile.id] : [], files: selectedFile ? [{ id: selectedFile.id, name: selectedFile.name }] : [], linkedEntries: [] }); }} data-testid="vault-new"><Icon name="plus" size={14} /> 新建条目</button>
+          <button className="btn" onClick={() => setChanging(true)}>{bi('修改主密码', 'Change Master Key')}</button>
+          <button className="btn" onClick={lock} data-testid="vault-lock"><Icon name="lock" size={14} /> {bi('锁定', 'Lock')}</button>
+          <button className="btn btn-primary" onClick={() => { setCur(null); setEditing({ title: '', username: '', url: '', notes: '', linkedFiles: selectedFile ? [selectedFile.id] : [], files: selectedFile ? [{ id: selectedFile.id, name: selectedFile.name }] : [], linkedEntries: [] }); }} data-testid="vault-new"><Icon name="plus" size={14} /> {bi('新建条目', 'New Entry')}</button>
         </div>
       </div>
       <div className="vault-split">
         <div className="vault-list">
-          <div className="search small-search"><Icon name="search" size={14} /><input placeholder="搜索标题、账号、网址…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+          <div className="search small-search"><Icon name="search" size={14} /><input placeholder={bi('搜索标题、账号、网址…', 'Search titles, usernames, URLs…')} value={q} onChange={(e) => setQ(e.target.value)} /></div>
           {list.map((e) => (
             <div key={e.uuid} className={`vault-item ${cur === e.uuid ? 'on' : ''}`} onClick={() => { setCur(e.uuid); setEditing(null); }} data-testid="vault-item">
               <div className="vault-avatar">{e.title.slice(0, 1)}</div>
               <div className="grow"><b>{e.title}</b><div className="muted small">{e.username || e.url || '—'}</div></div>
-              {e.linkedFiles.length > 0 && <span className="mini-badge" title="关联了文件"><Icon name="file" size={11} /> {e.linkedFiles.length}</span>}
+              {e.linkedFiles.length > 0 && <span className="mini-badge" title={bi('关联了文件', 'Linked files')}><Icon name="file" size={11} /> {e.linkedFiles.length}</span>}
             </div>
           ))}
-          {!list.length && <div className="muted small pad">{q ? '没有匹配的条目' : '还没有条目，点「新建条目」'}</div>}
+          {!list.length && <div className="muted small pad">{q ? bi('没有匹配的条目', 'No matching entries') : bi('还没有条目，点「新建条目」', 'No entries yet — click New Entry')}</div>}
         </div>
         <div className="vault-detail">
           {editing ? (

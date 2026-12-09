@@ -6,6 +6,19 @@ export type AdminLogAction = 'checkout' | 'return' | 'restock' | 'adjust' | 'sea
 export type AdminPhoneStatus = 'active' | 'idle' | 'suspended' | 'canceled';
 export type AdminSocialStatus = 'active' | 'warming' | 'limited' | 'banned' | 'handover';
 export type SealMode = 'digital' | 'cabinet';
+export type SampleStatus = '' | 'shipped' | 'delivered' | 'awaiting_content' | 'closed';
+
+export const SAMPLE_STATUS_LABEL: Record<SampleStatus, string> = {
+  '': '普通领用',
+  shipped: '寄样在途',
+  delivered: '对方已签收',
+  awaiting_content: '待返图/视频',
+  closed: '已完结',
+};
+
+export function normalizeSampleStatus(v: unknown): SampleStatus {
+  return v === 'shipped' || v === 'delivered' || v === 'awaiting_content' || v === 'closed' ? v : '';
+}
 
 export interface SealMeta {
   mode: SealMode;
@@ -15,6 +28,10 @@ export interface SealMeta {
   pages?: number[];
   sourceFileId?: number | null;
   sourceFileName?: string;
+  outputSha256?: string;
+  auditCode?: string;
+  watermarkText?: string;
+  extraSeals?: { id: number; name: string }[];
 }
 
 export const ADMIN_ITEM_CATEGORIES = ['工作手机', '拍摄器材', '展品样品', '宣传物料', '办公设备', '办公耗材', '证件印章', '其他'] as const;

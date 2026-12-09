@@ -96,3 +96,29 @@ export function classify(relPath: string, rules: CategoryRule[]): ClassifyResult
   }
   return best;
 }
+
+/** Suggest a category from extracted document / OCR text (requires at least 1 keyword match). */
+export function classifyFromText(text: string, ext: string, rules: CategoryRule[]): ClassifyResult {
+  const sample = String(text ?? '').slice(0, 16000);
+  const cleanExt = String(ext ?? '').trim().toLowerCase().replace(/^\./, '');
+  let best: ClassifyResult = { category: null, score: 0, reasons: [] };
+  if (!sample.trim()) return best;
+  for (const rule of rules) {
+    const extOk = rule.extensions.some((e) => e.trim().toLowerCase().replace(/^\./, '') === cleanExt);
+    if (rule.onlyExtensions && rule.extensions.length && !extOk) continue;
+    let kwHits = 0;
+    const reasons: string[] = [];
+    for (const kw of rule.keywords) {
+      const k = kw.trim();
+      if (!k) continue;
+      if (keywordRegex(k).test(sample)) {
+        kwHits++;
+        reasons.push(`正文关键词「${k}」`);
+      }
+    }
+    if (!kwHits) continue;
+    const score = kwHits * 10 + (cleanExt && extOk ? 1 : 0);
+    if (score > best.score) best = { category: rule.category, score, reasons };
+  }
+  return best;
+}

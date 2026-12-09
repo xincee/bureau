@@ -4,6 +4,7 @@ import { Thumb } from './Grid';
 import { AddReminderModal } from './Reminders';
 import { PublishModal } from './Social';
 import { attempt, catColor, Icon, toast } from './ui';
+import { displayCategory, useLocale } from './i18n';
 import { KbFileSection } from './Knowledge';
 
 export interface DetailKb { openEntry: (id: number) => void; newFromFile: (f: { id: number; name: string }) => void; aiDraft: (f: { id: number; name: string }) => void; aiAnalyze?: (ids: number[]) => void; settings: () => void }
@@ -67,6 +68,7 @@ export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, onClos
   onStampFile?: (f: FileRow) => void;
   kb?: DetailKb;
 }) {
+  const { bi } = useLocale();
   const [d, setD] = useState<FileDetail | null>(null);
   const [tagInput, setTagInput] = useState('');
   const [note, setNote] = useState('');
@@ -95,7 +97,7 @@ export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, onClos
     <aside className="detail" data-testid="detail">
       <div className={`detail-preview ${f.kind === 'video' || f.kind === 'image' || f.kind === 'design' ? '' : 'small'}`}>
         {f.kind === 'video' && playing && !offline ? (
-          <video src={mediaUrl(f.id)} controls autoPlay className="preview-video" onError={() => { toast('这个视频的编码无法在文枢里播放，请用默认程序打开', 'error'); setPlaying(false); }} />
+          <video src={mediaUrl(f.id)} controls autoPlay className="preview-video" onError={() => { toast(bi('这个视频的编码无法在文枢里播放，请用默认程序打开', 'Video codec unsupported inline; open with default player'), 'error'); setPlaying(false); }} />
         ) : (
           <div className="preview-thumb" onClick={() => f.kind === 'video' && !offline && setPlaying(true)}>
             <Thumb f={f} hover={false} />
@@ -104,19 +106,19 @@ export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, onClos
         )}
       </div>
       <div className="detail-body">
-        <div className="row center"><div className="detail-name grow" title={f.name}>{f.name}</div>{onClose && <button className="icon-btn" title="关闭详情" onClick={onClose} data-testid="detail-close"><Icon name="x" size={14} /></button>}</div>
+        <div className="row center"><div className="detail-name grow" title={f.name}>{f.name}</div>{onClose && <button className="icon-btn" title={bi('关闭详情', 'Close Inspector')} onClick={onClose} data-testid="detail-close"><Icon name="x" size={14} /></button>}</div>
         {offline ? (
           <div className="notice warn">
-            <Icon name="offline" size={14} /> 原文件不可访问（磁盘未连接或已被移走）。原片位置：<span className="path">{f.path}</span>
+            <Icon name="offline" size={14} /> {bi('原文件不可访问（磁盘未连接或已被移走）。原片位置：', 'File unavailable (drive offline or moved). Original path: ')}<span className="path">{f.path}</span>
           </div>
         ) : (
           <div className="detail-path" title={f.path}>{f.path}</div>
         )}
         <div className="detail-actions">
-          <button className="btn btn-primary btn-sm" disabled={offline} onClick={() => attempt(() => api.openFile(f.id))}><Icon name="open" size={14} /> 用默认程序打开</button>
-          <button className="btn btn-sm" disabled={offline} onClick={() => attempt(() => api.showInFolder(f.id))}><Icon name="folder" size={14} /> 在资源管理器中显示</button>
+          <button className="btn btn-primary btn-sm" disabled={offline} onClick={() => attempt(() => api.openFile(f.id))}><Icon name="open" size={14} /> {bi('用默认程序打开', 'Open')}</button>
+          <button className="btn btn-sm" disabled={offline} onClick={() => attempt(() => api.showInFolder(f.id))}><Icon name="folder" size={14} /> {bi('在资源管理器中显示', 'Explorer')}</button>
           {kb?.aiAnalyze && (
-            <button className="btn btn-sm" disabled={offline} onClick={() => kb.aiAnalyze!([f.id])} data-testid="detail-ai-analyze"><Icon name="wand" size={14} /> AI 分析</button>
+            <button className="btn btn-sm" disabled={offline} onClick={() => kb.aiAnalyze!([f.id])} data-testid="detail-ai-analyze"><Icon name="wand" size={14} /> {bi('AI 分析', 'AI Analyze')}</button>
           )}
           {onStampFile && (f.ext.toLowerCase() === 'pdf' || f.kind === 'image') && (
             <button className="btn btn-sm" disabled={offline} onClick={() => onStampFile(f)} data-testid="detail-stamp-btn"><Icon name="review" size={14} /> 盖章</button>

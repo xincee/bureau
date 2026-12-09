@@ -1,4 +1,5 @@
 import { api, mediaUrl } from './api';
+import { loadPdfjs } from './QuickLook';
 
 const THUMB_W = 360;
 const FRAME_W = 192;
@@ -95,6 +96,42 @@ async function videoThumb(id: number) {
   }
 }
 
+async function pdfThumb(id: number, size: number) {
+  if (size > 40 * 1024 * 1024) return { status: 'unsupported' };
+  let task: any = null;
+  const run = (async () => {
+    const lib = await loadPdfjs();
+    const res = await fetch(mediaUrl(id));
+    if (!res.ok) throw new Error('fetch-failed');
+    const data = new Uint8Array(await res.arrayBuffer());
+    task = lib.getDocument({
+      data, isEvalSupported: false, cMapUrl: 'suku://app/vendor/pdfjs/cmaps/', cMapPacked: true,
+      standardFontDataUrl: 'suku://app/vendor/pdfjs/standard_fonts/', wasmUrl: 'suku://app/vendor/pdfjs/wasm/',
+    });
+    const doc = await task.promise;
+    const page = await doc.getPage(1);
+    const vp1 = page.getViewport({ scale: 1 });
+    const scale = Math.min(2, THUMB_W / Math.max(1, vp1.width));
+    const vp = page.getViewport({ scale });
+    const c = canvasFor(vp.width, vp.height);
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: ctx, canvas: c, viewport: vp }).promise;
+    return { thumb: c.toDataURL('image/jpeg', 0.82), width: Math.round(vp1.width), height: Math.round(vp1.height) };
+  })();
+  try {
+    return await Promise.race([
+      run,
+      new Promise<{ status: string }>((resolve) => setTimeout(() => resolve({ status: 'unsupported' }), 15000)),
+    ]);
+  } catch {
+    return { status: 'unsupported' };
+  } finally {
+    void task?.destroy?.().catch(() => undefined);
+  }
+}
+
 let running = false;
 let stopped = false;
 
@@ -112,7 +149,8 @@ export async function runThumbWorker(onBatch: (ids: number[]) => void) {
       for (const j of jobs) {
         let data: Record<string, unknown>;
         try {
-          data = j.kind === 'image' ? await imageThumb(j.id) : await videoThumb(j.id);
+          if (j.ext?.toLowerCase() === 'pdf') data = await pdfThumb(j.id, j.size ?? 0);
+          else data = j.kind === 'image' ? await imageThumb(j.id) : await videoThumb(j.id);
         } catch {
           data = { status: 'unsupported' };
         }

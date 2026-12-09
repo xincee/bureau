@@ -784,6 +784,7 @@ body.v5-quick-page {
 }
 :root[data-theme^="hazard"] .v5-daily-banner.has-warn {
   border-left-color: var(--hz-amber);
+  box-shadow: inset 4px 0 0 var(--hz-amber);
 }
 :root[data-theme^="hazard"] .v5-daily-banner:hover {
   border-color: var(--hz-orange);
@@ -2207,13 +2208,34 @@ body.v5-quick-page {
   padding-top: 6px;
   border-top: 1px solid var(--line);
 }
+.v5-seal-wm-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  align-items: center;
+  z-index: 2;
+}
+.v5-seal-wm-preview span {
+  transform: rotate(-28deg);
+  font-size: 16px;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--danger) 32%, transparent);
+  white-space: nowrap;
+  letter-spacing: 1px;
+  user-select: none;
+}
 .truncate {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-:root[data-theme^="hazard"] .v5-seal-card {
+:root[data-theme^="hazard"] .v5-seal-card,
+:root[data-theme^="hazard"] .v5-wb-card {
   --cut: 10px;
   border-color: var(--hz-frame);
   box-shadow: none;
@@ -2226,5 +2248,251 @@ body.v5-quick-page {
   background-repeat: no-repeat;
   background-origin: border-box;
 }
+
+/* ============================================================ 10. 工作台总览 (Workbench.tsx) */
+
+.v5-workbench {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.v5-wb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v5-wb-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.v5-wb-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.v5-wb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+.v5-wb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: border-color 0.16s, box-shadow 0.16s, transform 0.14s;
+}
+.v5-wb-card:hover {
+  border-color: var(--primary);
+  box-shadow: 0 4px 12px var(--shadow-hover-soft);
+}
+.v5-wb-card.has-warn {
+  border-left: 3px solid var(--warn-line);
+}
+.v5-wb-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.v5-wb-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  flex: none;
+}
+.v5-wb-title {
+  font-size: 13.5px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.v5-wb-badge {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--inset-bg);
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.v5-wb-badge.is-warn {
+  background: var(--badge-attn-bg);
+  color: var(--badge-attn-text);
+  font-weight: 600;
+}
+.v5-wb-desc {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- Tactical console polish for hazard themes */
+:root[data-theme^="hazard"] .v5-workbench {
+  counter-reset: wb-sec wb-mod;
+}
+:root[data-theme^="hazard"] .v5-wb-section {
+  counter-increment: wb-sec;
+}
+:root[data-theme^="hazard"] .v5-wb-card {
+  position: relative;
+  counter-increment: wb-mod;
+}
+:root[data-theme^="hazard"] .v5-wb-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hz-orange-line);
+  background: repeating-linear-gradient(90deg, var(--hz-tick) 0 1px, transparent 1px 12px) left bottom / 100% 4px no-repeat;
+  align-items: center;
+}
+:root[data-theme^="hazard"] .v5-wb-head::before {
+  content: "SEC-" counter(wb-sec, decimal-leading-zero);
+  background: var(--hz-orange);
+  color: var(--hz-on-orange);
+  font-family: var(--hz-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  letter-spacing: .12em;
+}
+:root[data-theme^="hazard"] .v5-wb-head h3 {
+  font-family: var(--hz-heading);
+  font-weight: 900;
+  font-size: 16px;
+  color: var(--hz-orange-text);
+  letter-spacing: 1px;
+}
+:root[data-theme^="hazard"] .v5-wb-card-top {
+  background: var(--hz-orange-soft);
+  border-bottom: 1px solid var(--hz-orange-line);
+  margin: -12px -14px 4px;
+  padding: 7px 14px 7px 16px;
+}
+:root[data-theme^="hazard"] .v5-wb-card-top::after {
+  content: "MOD-" counter(wb-mod, decimal-leading-zero);
+  font-family: var(--hz-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  color: var(--hz-muted);
+  margin-left: 6px;
+}
+:root[data-theme^="hazard"] .v5-wb-icon {
+  background: var(--hz-orange);
+  color: var(--hz-on-orange);
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+:root[data-theme^="hazard"] .v5-wb-title {
+  font-family: var(--hz-heading);
+  font-weight: 900;
+  font-size: 14.5px;
+  letter-spacing: .8px;
+}
+:root[data-theme^="hazard"] .v5-wb-badge {
+  font-family: var(--hz-mono);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
+}
+:root[data-theme^="hazard"] .v5-wb-card:hover {
+  border-color: var(--hz-orange);
+  --hz-frame: var(--hz-orange);
+  box-shadow: inset 0 0 18px var(--hz-glow-orange);
+}
+:root[data-theme^="hazard"] .v5-wb-card:hover .v5-wb-card-top {
+  background: var(--hz-orange);
+  color: var(--hz-on-orange);
+}
+:root[data-theme^="hazard"] .v5-wb-card:hover :is(.v5-wb-title, .v5-wb-card-top::after) {
+  color: var(--hz-on-orange);
+}
+:root[data-theme^="hazard"] .v5-wb-card:hover .v5-wb-icon {
+  background: var(--hz-on-orange);
+  color: var(--hz-orange);
+}
+:root[data-theme^="hazard"] .v5-wb-card.has-warn {
+  border-left: 0;
+  padding-left: 20px;
+}
+:root[data-theme^="hazard"] .v5-wb-card.has-warn .v5-wb-card-top {
+  margin-left: -20px;
+  padding-left: 22px;
+}
+:root[data-theme^="hazard"] .v5-wb-card.has-warn::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  background: var(--hz-stripes-amber);
+  pointer-events: none;
+  z-index: 1;
+}
+:root[data-theme^="hazard"] .v5-stat-card {
+  border-top: 3px solid var(--hz-orange);
+}
+:root[data-theme^="hazard"] .v5-admin-kpis .v5-stat-card.has-warn {
+  border-top-color: var(--hz-amber);
+}
+:root[data-theme="hazard-dark"] .v5-stat-card b {
+  text-shadow: 0 0 12px var(--hz-glow-orange);
+}
+
+/* ============================================================ 9. v0.4.9 P0 客户/达人往来档案馆 */
+.v5-cp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.v5-cp-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v5-cp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.v5-cp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line2);
+}
+.v5-cp-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.v5-cp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--inset-bg);
+}
+:root[data-theme^="hazard"] .v5-cp-card {
+  border-color: var(--hz-frame);
+}
+
 
 

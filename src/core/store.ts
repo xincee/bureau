@@ -8,6 +8,13 @@ import { cleanBaseName, proposeVersionGroups, type VersionProposal } from './ver
 import { detectCloudSync, isInside } from './protect';
 import type { AiConfig } from './ai';
 import { BUILD_DEFAULT_THEME, normalizeTheme, type ThemeId } from './theme';
+import { normalizeLocale, type Locale } from './i18n';
+
+export type StartupView = 'home' | 'workbench' | 'inbox' | 'all';
+const STARTUP_VIEWS: readonly StartupView[] = ['home', 'workbench', 'inbox', 'all'];
+export function normalizeStartupView(v: unknown): StartupView {
+  return typeof v === 'string' && (STARTUP_VIEWS as readonly string[]).includes(v) ? (v as StartupView) : 'home';
+}
 
 export interface AppConfig {
   categories: string[];
@@ -30,6 +37,10 @@ export interface AppConfig {
   ai?: AiConfig;
   /** Interface theme (look only). Missing = the build default. */
   theme?: ThemeId;
+  /** Interface language ('zh' | 'en'). Defaults to 'zh'. */
+  locale?: Locale;
+  /** Default view opened on startup ('home' | 'workbench' | 'inbox' | 'all'). */
+  startupView?: StartupView;
   /** v0.5: desktop entry (global quick search & tray behavior). */
   quickSearchEnabled?: boolean;
   quickSearchShortcut?: string;
@@ -65,6 +76,8 @@ export function defaultConfig(): AppConfig {
     vaultClipboardSeconds: 30,
     notifyReminders: true,
     theme: BUILD_DEFAULT_THEME,
+    locale: 'zh',
+    startupView: 'home',
     quickSearchEnabled: true,
     quickSearchShortcut: 'Alt+Space',
     minimizeToTray: true,
@@ -180,6 +193,7 @@ export interface ContentSearch {
   search(term: string): number[];
   snippets(ids: number[], terms: string[]): Map<number, string>;
   remove(ids: number[]): void;
+  get?(id: number): { text: string; method: string } | null | undefined;
 }
 
 export const SCHEMA_VERSION = 4;
@@ -291,6 +305,7 @@ CREATE TABLE IF NOT EXISTS admin_logs (
   returned_qty INTEGER NOT NULL DEFAULT 0, returned_at INTEGER, note TEXT DEFAULT '',
   file_id INTEGER, file_name TEXT DEFAULT '', batch_id TEXT DEFAULT '',
   counterparty TEXT DEFAULT '', tracking_no TEXT DEFAULT '', seal_meta TEXT DEFAULT '',
+  sample_status TEXT DEFAULT '', follow_up_date TEXT DEFAULT '',
   created_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_admin_logs_item ON admin_logs(item_id);
@@ -310,6 +325,10 @@ CREATE TABLE IF NOT EXISTS admin_social_accounts (
   vault_hint TEXT DEFAULT '', note TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_admin_social_phone ON admin_social_accounts(phone_id);
+CREATE TABLE IF NOT EXISTS publish_meta (
+  publish_id INTEGER PRIMARY KEY, account_id INTEGER, brand TEXT DEFAULT '', caption TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_publish_meta_account ON publish_meta(account_id);
 `;
 
 let sqlPromise: Promise<SqlJsStatic> | null = null;
@@ -449,6 +468,8 @@ export class Store {
     this.addColumn('admin_logs', 'counterparty', "TEXT DEFAULT ''");
     this.addColumn('admin_logs', 'tracking_no', "TEXT DEFAULT ''");
     this.addColumn('admin_logs', 'seal_meta', "TEXT DEFAULT ''");
+    this.addColumn('admin_logs', 'sample_status', "TEXT DEFAULT ''");
+    this.addColumn('admin_logs', 'follow_up_date', "TEXT DEFAULT ''");
     this.db.exec('CREATE INDEX IF NOT EXISTS ix_admin_logs_file ON admin_logs(file_id)');
     this.db.exec('CREATE INDEX IF NOT EXISTS ix_admin_logs_batch ON admin_logs(batch_id)');
   }
@@ -528,12 +549,16 @@ export class Store {
   getConfig(): AppConfig {
     const c = { ...defaultConfig(), ...JSON.parse(this.getKv('config') || '{}') } as AppConfig;
     c.theme = normalizeTheme(c.theme);
+    c.locale = normalizeLocale(c.locale);
+    c.startupView = normalizeStartupView(c.startupView);
     return c;
   }
   setConfig(patch: Partial<AppConfig>): AppConfig {
     const stored = JSON.parse(this.getKv('config') || '{}') as Partial<AppConfig>;
     const c = { ...this.getConfig(), ...patch };
     c.theme = normalizeTheme(c.theme);
+    c.locale = normalizeLocale(c.locale);
+    c.startupView = normalizeStartupView(c.startupView);
     const save: Partial<AppConfig> = { ...c };
     // Only a theme the user picked is written down: saving another setting must not freeze the build default.
     if (patch.theme === undefined && stored.theme === undefined) delete save.theme;

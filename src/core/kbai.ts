@@ -272,3 +272,63 @@ export async function runAnswer(res: AskResult, budget: number, chat: ChatFn): P
   const g = groundAnswer(reply, items);
   return { ...g, items, called: true };
 }
+
+export interface ReconcileProposal {
+  changedSummary: string;
+  updatedAnswer: string;
+  updatedSnippets: { sourceIndex: number; snippet: string; location: string }[];
+}
+
+export function reconcileMessages(
+  entry: { question: string; answer: string },
+  diffs: { sourceIndex: number; fileName: string; oldSnippet: string; newPassage: string; line: number | null }[],
+): ChatMessage[] {
+  const blocks = diffs
+    .map(
+      (d) =>
+        `【出处 ${d.sourceIndex}】${d.fileName}${d.line ? `（约第 ${d.line} 行）` : ''}\n旧引用原文：${d.oldSnippet || '（未摘录旧原文）'}\n最新文件相关段落：\n${d.newPassage}`,
+    )
+    .join('\n\n----\n\n');
+  return [
+    {
+      role: 'system',
+      content: '你是「文枢」知识库核对助手。严格依据最新文件段落对比旧答案与旧引用，只输出事实变动与修订建议，不可编造未出现的信息。只输出 JSON。',
+    },
+    {
+      role: 'user',
+      content: `知识问题：${entry.question}
+当前答案：
+${entry.answer}
+
+已发现变化的出处：
+${blocks}
+
+请输出 JSON：
+{"changedSummary":"一句话概括具体改了什么（如数字/日期/流程变化；若实质无变化写明即可）","updatedAnswer":"保留 [1][2] 引用编号的修订后完整答案","updatedSnippets":[{"sourceIndex":1,"snippet":"从最新段落原样抄录的最相关原话","location":"提取文字第X行"}]}` ,
+    },
+  ];
+}
+
+export function parseReconcileReply(
+  reply: string,
+  diffs: { sourceIndex: number; newPassage: string; line: number | null }[],
+): ReconcileProposal {
+  const j = parseJsonReply(reply);
+  const changedSummary = str(j?.changedSummary ?? j?.summary) || '已比对最新原文并生成修订建议';
+  const updatedAnswer = str(j?.updatedAnswer ?? j?.answer);
+  const rawSnippets: any[] = Array.isArray(j?.updatedSnippets) ? j.updatedSnippets : [];
+  const updatedSnippets: ReconcileProposal['updatedSnippets'] = [];
+  for (const s of rawSnippets) {
+    const idx = Number(s?.sourceIndex ?? s?.index);
+    const diff = diffs.find((d) => d.sourceIndex === idx);
+    if (!diff) continue;
+    const rawSnip = str(s?.snippet);
+    const hit = rawSnip && diff.newPassage ? findQuote(diff.newPassage, rawSnip) : null;
+    updatedSnippets.push({
+      sourceIndex: idx,
+      snippet: hit ? hit.exact : (rawSnip || diff.newPassage).slice(0, 360),
+      location: str(s?.location) || (diff.line ? `提取文字第 ${diff.line} 行` : ''),
+    });
+  }
+  return { changedSummary, updatedAnswer, updatedSnippets };
+}

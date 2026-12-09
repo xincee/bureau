@@ -13,12 +13,14 @@ import type { FileRow, MetaSnapshot, Store } from './store';
 export type Trigger =
   | { type: 'indexed' }
   | { type: 'changed' }
+  | { type: 'contentIndexed' }
   /** Daily: fires once per file when today ≥ (date in field) − daysBefore. */
   | { type: 'schedule'; fieldId: number; daysBefore: number };
 
 export type Condition =
   | { type: 'folder'; rootId?: number; pathContains?: string }
   | { type: 'name'; op: 'contains' | 'notContains' | 'regex'; value: string }
+  | { type: 'content'; op: 'contains' | 'notContains' | 'regex'; value: string }
   | { type: 'kind'; kinds: string[] }
   | { type: 'ext'; exts: string[] }
   | { type: 'size'; op: 'gte' | 'lte'; mb: number }
@@ -31,6 +33,7 @@ export type Action =
   | { type: 'setCategory'; category: string }
   | { type: 'addTags'; tags: string[] }
   | { type: 'setField'; fieldId: number; value: string }
+  | { type: 'extractFieldRegex'; fieldId: number; pattern: string }
   /** Reminder due on the date in `fieldId`, or `days` days after the rule ran. */
   | { type: 'addReminder'; title: string; fieldId?: number; days?: number; remindDays: number[] }
   /** Queue for the organize engine (preview → confirm → undo). Templates override the category rule. */
@@ -62,6 +65,7 @@ export interface EvalContext {
   /** Titles of manual reminders already attached to a file (so rules do not add duplicates). */
   reminderTitles: (fileId: number) => Set<string>;
   roots: { id: number; label: string; managed?: boolean }[];
+  fileText?: (fileId: number) => string;
   now: number;
 }
 
@@ -90,15 +94,16 @@ export function validateRule(r: NewRule, ctx: Pick<EvalContext, 'fields' | 'cate
     const f = ctx.fields.find((x) => x.id === (r.trigger as any).fieldId);
     if (!f || f.type !== 'date') errs.push('定时触发需要选一个日期字段');
     if (!Number.isFinite(r.trigger.daysBefore) || r.trigger.daysBefore < 0) errs.push('提前天数不正确');
-  } else if (!['indexed', 'changed'].includes(r.trigger.type)) errs.push('触发方式不正确');
+  } else if (!['indexed', 'changed', 'contentIndexed'].includes(r.trigger.type)) errs.push('触发方式不正确');
   for (const c of r.conditions) {
-    if (c.type === 'name' && c.op === 'regex') {
+    if ((c.type === 'name' || c.type === 'content') && c.op === 'regex') {
       try {
         new RegExp(c.value, 'i');
       } catch {
         errs.push(`正则表达式不正确：${c.value}`);
       }
     }
+    if (c.type === 'content' && !c.value?.trim()) errs.push('请填写文档正文匹配内容');
     if (c.type === 'field' && !fieldOk(c.fieldId)) errs.push('条件里的字段不存在');
     if (c.type === 'size' && !(c.mb >= 0)) errs.push('文件大小不正确');
     if (c.type === 'date' && (c.op === 'before' || c.op === 'after') && !isYmd(c.value)) errs.push('日期格式应为 2026-12-01');
@@ -113,6 +118,15 @@ export function validateRule(r: NewRule, ctx: Pick<EvalContext, 'fields' | 'cate
       const f = ctx.fields.find((x) => x.id === a.fieldId);
       if (!f) errs.push('动作里的字段不存在');
       else if (normalizeFieldValue(f, f.type === 'multiselect' ? String(a.value).split(/[,，、]/) : a.value) === null) errs.push(`「${f.name}」的值格式不对`);
+    }
+    if (a.type === 'extractFieldRegex') {
+      const f = ctx.fields.find((x) => x.id === a.fieldId);
+      if (!f) errs.push('提取目标字段不存在');
+      try {
+        new RegExp(a.pattern, 'i');
+      } catch {
+        errs.push(`提取正则表达式不正确：${a.pattern}`);
+      }
     }
     if (a.type === 'addReminder') {
       if (!a.title?.trim()) errs.push('请填写提醒标题');
@@ -155,6 +169,21 @@ export function conditionMatches(c: Condition, f: FileRow, ctx: EvalContext): bo
       }
       const words = c.value.split(/[|｜]/).map((w) => w.trim()).filter(Boolean);
       const hit = words.some((w) => lc(f.name).includes(lc(w)));
+      return c.op === 'contains' ? hit : !hit;
+    }
+    case 'content': {
+      const txt = ctx.fileText?.(f.id) ?? '';
+      if (!txt.trim()) return c.op === 'notContains';
+      if (c.op === 'regex') {
+        try {
+          return new RegExp(c.value, 'i').test(txt);
+        } catch {
+          return false;
+        }
+      }
+      const words = c.value.split(/[|｜]/).map((w) => w.trim()).filter(Boolean);
+      const low = lc(txt);
+      const hit = words.some((w) => low.includes(lc(w)));
       return c.op === 'contains' ? hit : !hit;
     }
     case 'kind':
@@ -257,6 +286,26 @@ export function planChanges(r: Pick<Rule, 'actions' | 'name'>, f: FileRow, ctx: 
         }
         break;
       }
+      case 'extractFieldRegex': {
+        const fd = ctx.fields.find((x) => x.id === a.fieldId);
+        const txt = ctx.fileText?.(f.id) ?? '';
+        if (!fd || !txt.trim() || !a.pattern) break;
+        try {
+          const m = new RegExp(a.pattern, 'i').exec(txt);
+          const raw = (m?.[1] ?? m?.[0] ?? '').trim();
+          if (!raw) break;
+          const v = normalizeFieldValue(fd, fd.type === 'multiselect' ? [raw] : raw);
+          if (v === null || v === '' || v === '[]') break;
+          const cur = fields[String(fd.id)] ?? '';
+          if (cur !== v) {
+            out.push({ type: 'field', fieldId: fd.id, field: fd.name, from: cur, to: v });
+            fields[String(fd.id)] = v;
+          }
+        } catch {
+          /* ignore malformed regex */
+        }
+        break;
+      }
       case 'addReminder': {
         let due: string | null = null;
         if (a.fieldId) {
@@ -317,6 +366,7 @@ export function evalContext(store: Store, now = Date.now()): EvalContext {
     canonicalTag: (n) => store.resolveTag(n)?.name ?? n.trim(),
     reminderTitles: (id) => new Set(store.all<Row>('SELECT title FROM reminders WHERE file_id = ?', [id]).map((r) => String(r.title))),
     roots: store.listRoots().map((r) => ({ id: r.id, label: r.label, managed: r.mode === 'managed' })),
+    fileText: (id) => store.content?.get?.(id)?.text ?? '',
     now,
   };
 }
@@ -423,15 +473,16 @@ export interface RunSummary {
   logIds: number[];
 }
 
-/** Run enabled rules with this trigger on the given files (new or changed files from the indexer). */
-export function runTrigger(store: Store, type: 'indexed' | 'changed', fileIds: number[], now = Date.now()): RunSummary {
+/** Run enabled rules with this trigger on the given files (new, changed, or content-extracted files). */
+export function runTrigger(store: Store, type: 'indexed' | 'changed' | 'contentIndexed', fileIds: number[], now = Date.now()): RunSummary {
   const sum: RunSummary = { rules: 0, files: 0, queued: 0, logIds: [] };
   if (!fileIds.length) return sum;
+  const triggerLabel = type === 'indexed' ? '新文件' : type === 'changed' ? '文件内容变化' : '正文 / OCR 提取完成';
   const rules = listRules(store).filter((r) => r.enabled && r.trigger.type === type);
   for (const r of rules) {
     // Re-read files each time: an earlier rule may have changed category/tags.
     const { plans } = dryRun(store, r, { fileIds, now, limit: Number.MAX_SAFE_INTEGER });
-    const id = applyPlans(store, r, plans, type === 'indexed' ? '新文件' : '文件内容变化');
+    const id = applyPlans(store, r, plans, triggerLabel);
     if (id !== null) {
       sum.rules++;
       sum.files += plans.length;
@@ -544,6 +595,14 @@ export function ruleTemplates(fields: FieldDef[]): NewRule[] {
     out.push({
       name: '合同到期前 30 天标记「即将到期」', enabled: true, trigger: { type: 'schedule', fieldId: exp, daysBefore: 30 }, match: 'all',
       conditions: [{ type: 'category', op: 'is', value: '合同单据' }], actions: [{ type: 'addTags', tags: ['即将到期'] }],
+    });
+    out.push({
+      name: '扫描件/合同正文含关键字 → 自动归类并提取到期日', enabled: true, trigger: { type: 'contentIndexed' }, match: 'all',
+      conditions: [{ type: 'content', op: 'contains', value: '合同|协议|营业执照|有效期至|到期日' }],
+      actions: [
+        { type: 'setCategory', category: '合同单据' },
+        { type: 'extractFieldRegex', fieldId: exp, pattern: '(?:有效期至|到期日?|截止)[:：\\s]*(\\d{4}[-/.年]\\d{1,2}[-/.月]\\d{1,2})' },
+      ],
     });
   }
   return out;

@@ -8,7 +8,8 @@ import { ContentIndex } from '../core/content';
 import { listReminders, isAttention, ymd } from '../core/reminders';
 import { Store, type AppConfig } from '../core/store';
 import { THEME_WINDOW_BG, type ThemeId } from '../core/theme';
-import { Api, type ApiHooks, type Paths } from './api';
+import { normalizeLocale, type Locale } from '../core/i18n';
+import { Api, type ApiHooks, type LoginItemStatus, type Paths } from './api';
 import { QuickSearchController } from './quickSearch';
 import { parseInboxArgs, queryShellMenu, setShellMenuEnabled, type ShellMenuStatus } from './shellMenu';
 
@@ -55,6 +56,7 @@ let isQuitting = false;
 let registeredShortcut: string | null = null;
 let shortcutState = { enabled: true, shortcut: 'Alt+Space', registered: false, error: null as string | null };
 let e2eShellMenuEnabled = false;
+let e2eLoginItemEnabled = false;
 let lastTrayBadge = -1;
 let trayTimer: NodeJS.Timeout | null = null;
 const APP_ID = 'com.suku.desktop';
@@ -219,6 +221,7 @@ function ensureNotifyShortcut() {
 }
 
 function notify(title: string, body: string) {
+  if (process.env.SUKU_E2E === '1') return;
   if (!Notification.isSupported()) return;
   ensureNotifyShortcut();
   const n = new Notification({ title, body, silent: false });
@@ -313,6 +316,7 @@ function getPendingSummary() {
 function refreshTray() {
   if (!tray || tray.isDestroyed()) return;
   const { inbox, rem, total } = getPendingSummary();
+  const en = normalizeLocale(api?.store.getConfig().locale) === 'en';
   const hasBadge = total > 0 ? 1 : 0;
   if (hasBadge !== lastTrayBadge) {
     lastTrayBadge = hasBadge;
@@ -322,21 +326,24 @@ function refreshTray() {
       /* ignore */
     }
   }
-  const tip = total > 0 ? `文枢 · Bureau · 待处理 ${total} 项（收件箱 ${inbox}，到期提醒 ${rem}）` : '文枢 · Bureau · 本地文件与行政工作台';
+  const tip = en
+    ? (total > 0 ? `Bureau · ${total} pending (${inbox} inbox, ${rem} reminders)` : 'Bureau · Local Asset & Admin Workspace')
+    : (total > 0 ? `文枢 · Bureau · 待处理 ${total} 项（收件箱 ${inbox}，到期提醒 ${rem}）` : '文枢 · Bureau · 本地文件与行政工作台');
   tray.setToolTip(tip);
-  const sc = shortcutState.enabled ? `（${shortcutState.shortcut}）` : '';
+  const sc = shortcutState.enabled ? ` (${shortcutState.shortcut})` : '';
+  const scZh = shortcutState.enabled ? `（${shortcutState.shortcut}）` : '';
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: '显示主窗口', click: () => void showMainWindow() },
-      { label: `快捷搜索${sc}`, click: () => void quickSearch?.show() },
+      { label: en ? 'Show Window' : '显示主窗口', click: () => void showMainWindow() },
+      { label: en ? `Quick Search${sc}` : `快捷搜索${scZh}`, click: () => void quickSearch?.show() },
       { type: 'separator' },
-      { label: `收件箱待理：${inbox} 个`, click: () => void showMainWindow({ type: 'navigate', view: 'inbox' }) },
-      { label: `到期提醒：${rem} 项`, click: () => void showMainWindow({ type: 'navigate', view: 'reminders' }) },
-      { label: '工作日志', click: () => void showMainWindow({ type: 'navigate', view: 'worklog' }) },
+      { label: en ? `Inbox: ${inbox}` : `收件箱待理：${inbox} 个`, click: () => void showMainWindow({ type: 'navigate', view: 'inbox' }) },
+      { label: en ? `Reminders: ${rem}` : `到期提醒：${rem} 项`, click: () => void showMainWindow({ type: 'navigate', view: 'reminders' }) },
+      { label: en ? 'Work Log' : '工作日志', click: () => void showMainWindow({ type: 'navigate', view: 'worklog' }) },
       { type: 'separator' },
-      { label: '立即扫描文件夹', click: () => void api?.rescan() },
+      { label: en ? 'Rescan Folders' : '立即扫描文件夹', click: () => void api?.rescan() },
       {
-        label: '退出文枢',
+        label: en ? 'Quit Bureau' : '退出文枢',
         click: () => {
           isQuitting = true;
           app.quit();
@@ -366,6 +373,7 @@ function applyQuickShortcut(cfgRaw?: AppConfig) {
   }
   const enabled = cfg.quickSearchEnabled !== false;
   const accel = (cfg.quickSearchShortcut || 'Alt+Space').trim() || 'Alt+Space';
+  const en = normalizeLocale(cfg.locale) === 'en';
   if (!enabled) {
     shortcutState = { enabled: false, shortcut: accel, registered: false, error: null };
     refreshTray();
@@ -379,10 +387,22 @@ function applyQuickShortcut(cfgRaw?: AppConfig) {
       registeredShortcut = accel;
       shortcutState = { enabled: true, shortcut: accel, registered: true, error: null };
     } else {
-      shortcutState = { enabled: true, shortcut: accel, registered: false, error: `快捷键「${accel}」注册失败，可能无效或已被其他程序占用` };
+      shortcutState = {
+        enabled: true,
+        shortcut: accel,
+        registered: false,
+        error: en
+          ? `Shortcut "${accel}" failed to register (invalid or in use by another app)`
+          : `快捷键「${accel}」注册失败，可能无效或已被其他程序占用`,
+      };
     }
   } catch (e: any) {
-    shortcutState = { enabled: true, shortcut: accel, registered: false, error: `快捷键「${accel}」无效：${e?.message ?? e}` };
+    shortcutState = {
+      enabled: true,
+      shortcut: accel,
+      registered: false,
+      error: en ? `Shortcut "${accel}" is invalid: ${e?.message ?? e}` : `快捷键「${accel}」无效：${e?.message ?? e}`,
+    };
   }
   refreshTray();
 }
@@ -433,7 +453,7 @@ async function handleInboxPaths(pathsList: readonly string[], showToastOrNotify:
 
 async function showMainWindow(navEvt?: Record<string, unknown>) {
   if (!win || win.isDestroyed()) {
-    await createWindow(api?.store.getConfig().theme ?? 'standard');
+    await createWindow(api?.store.getConfig().theme ?? 'standard', normalizeLocale(api?.store.getConfig().locale));
   }
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
@@ -450,20 +470,22 @@ async function showMainWindow(navEvt?: Record<string, unknown>) {
   }
 }
 
-async function createWindow(theme: ThemeId) {
+async function createWindow(theme: ThemeId, locale: Locale = 'zh', showOnReady = true) {
   applyWindowTheme(theme);
   const w = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1100,
     minHeight: 680,
-    title: '文枢 · Bureau',
+    title: locale === 'en' ? 'Bureau · Local Asset & Admin Workspace' : '文枢 · Bureau',
     backgroundColor: THEME_WINDOW_BG[theme],
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   win = w;
-  w.once('ready-to-show', () => w.show());
+  w.once('ready-to-show', () => {
+    if (showOnReady) w.show();
+  });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith('suku://app/')) e.preventDefault();
@@ -483,8 +505,12 @@ async function createWindow(theme: ThemeId) {
       quickSearch?.destroy();
     }
   });
-  // The page reads the theme from the address so the very first paint already has the right colours.
-  await w.loadURL(theme === 'standard' ? 'suku://app/index.html' : `suku://app/index.html?theme=${theme}`);
+  // The page reads the theme and locale from the address so the very first paint already has the right setup.
+  const qs = new URLSearchParams();
+  if (theme !== 'standard') qs.set('theme', theme);
+  if (locale !== 'zh') qs.set('lang', locale);
+  const qStr = qs.toString();
+  await w.loadURL(qStr ? `suku://app/index.html?${qStr}` : 'suku://app/index.html');
 }
 
 app.whenReady().then(async () => {
@@ -529,6 +555,9 @@ app.whenReady().then(async () => {
     },
     themeChanged: applyWindowTheme,
     configChanged: (cfg) => {
+      const loc = normalizeLocale(cfg.locale);
+      quickSearch?.setLocale(loc);
+      if (win && !win.isDestroyed()) win.setTitle(loc === 'en' ? 'Bureau · Local Asset & Admin Workspace' : '文枢 · Bureau');
       applyQuickShortcut(cfg);
       refreshTray();
     },
@@ -567,13 +596,42 @@ app.whenReady().then(async () => {
         appPath: app.isPackaged ? undefined : app.getAppPath(),
       });
     },
+    loginItemStatus: (): LoginItemStatus => {
+      const supported = process.platform === 'win32' || process.platform === 'darwin';
+      if (!supported) return { supported: false, enabled: false };
+      if (process.env.SUKU_E2E) return { supported: true, enabled: e2eLoginItemEnabled };
+      try {
+        const s = app.getLoginItemSettings();
+        return { supported: true, enabled: Boolean(s.openAtLogin) };
+      } catch (e: any) {
+        return { supported: true, enabled: false, error: e?.message ?? String(e) };
+      }
+    },
+    setLoginItemEnabled: (enabled: boolean): LoginItemStatus => {
+      const supported = process.platform === 'win32' || process.platform === 'darwin';
+      if (!supported) return { supported: false, enabled: false, error: 'Unsupported platform' };
+      if (process.env.SUKU_E2E) {
+        e2eLoginItemEnabled = enabled;
+        return { supported: true, enabled: e2eLoginItemEnabled };
+      }
+      try {
+        app.setLoginItemSettings({
+          openAtLogin: enabled,
+          path: process.execPath,
+          args: app.isPackaged ? ['--hidden'] : [app.getAppPath(), '--hidden'],
+        });
+        return { supported: true, enabled: Boolean(app.getLoginItemSettings().openAtLogin) };
+      } catch (e: any) {
+        return { supported: true, enabled: false, error: e?.message ?? String(e) };
+      }
+    },
     trayRefresh: () => scheduleTrayRefresh(),
   };
   api.hooks = hooks;
   registerProtocol(paths);
 
   const methods = new Set(
-    Object.getOwnPropertyNames(Api.prototype).filter((n) => n !== 'constructor' && !['startAll', 'stopAll', 'checkOnline', 'maybeAutoBackup', 'attachContent', 'afterScan', 'docLoop', 'pendingSql', 'clearClipboardOnQuit', 'vaultIdleCheck', 'watchRoot', 'unwatchRoot', 'applyChanges', 'aiConfig', 'aiKeys', 'aiChat', 'draftFiles'].includes(n)),
+    Object.getOwnPropertyNames(Api.prototype).filter((n) => n !== 'constructor' && !['startAll', 'stopAll', 'checkOnline', 'maybeAutoBackup', 'attachContent', 'afterScan', 'onContentIndexed', 'docLoop', 'pendingSql', 'clearClipboardOnQuit', 'vaultIdleCheck', 'watchRoot', 'unwatchRoot', 'applyChanges', 'aiConfig', 'aiKeys', 'aiChat', 'draftFiles'].includes(n)),
   );
   ipcMain.handle('suku:call', async (_e, method: string, ...args: unknown[]) => {
     if (!methods.has(method)) throw new Error(`unknown method ${method}`);
@@ -589,11 +647,13 @@ app.whenReady().then(async () => {
   });
 
   const initTheme = store.getConfig().theme ?? 'standard';
-  quickSearch = new QuickSearchController(initTheme);
+  const initLocale = normalizeLocale(store.getConfig().locale);
+  quickSearch = new QuickSearchController(initTheme, initLocale);
   setupTray();
   applyQuickShortcut(store.getConfig());
 
-  await createWindow(initTheme);
+  const startHidden = !process.env.SUKU_E2E && process.argv.includes('--hidden');
+  await createWindow(initTheme, initLocale, !startHidden);
   // Pre-warm hidden quick search bar after main window loads so global shortcut responds in <1s.
   quickSearch.ensure();
 

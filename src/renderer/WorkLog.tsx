@@ -1,18 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { WorkLogAction, WorkLogRange, WorkLogResult } from '../core/worklog';
 import { api, fmtSize, type AppState } from './api';
+import { displayCategory, useLocale } from './i18n';
 import { attempt, catColor, Icon, toast } from './ui';
 
-const RANGE_OPTIONS: { id: WorkLogRange; label: string }[] = [
-  { id: 'today', label: '今天' },
-  { id: 'week', label: '本周' },
-  { id: 'month', label: '本月' },
+const RANGE_OPTIONS: { id: WorkLogRange; zh: string; en: string }[] = [
+  { id: 'today', zh: '今天', en: 'Today' },
+  { id: 'week', zh: '本周', en: 'This Week' },
+  { id: 'month', zh: '本月', en: 'This Month' },
 ];
 
-const ACTION_TEXT: Record<WorkLogAction, string> = {
-  created: '新建',
-  modified: '修改',
-  received: '收到',
+const ACTION_TEXT: Record<WorkLogAction, [string, string]> = {
+  created: ['新建', 'Created'],
+  modified: ['修改', 'Edited'],
+  received: ['收到', 'Received'],
 };
 
 export function WorkLogView({
@@ -26,6 +27,7 @@ export function WorkLogView({
   onSelectFile?: (id: number) => void;
   onJumpToFile?: (id: number, name: string) => void;
 }) {
+  const { bi } = useLocale();
   const [range, setRange] = useState<WorkLogRange>('week');
   const [project, setProject] = useState<string>('');
   const [mode, setMode] = useState<'day' | 'project'>('day');
@@ -99,34 +101,34 @@ export function WorkLogView({
       return true;
     });
     if (ok) {
-      toast('已复制 Markdown 周报到剪贴板', 'ok');
+      toast(bi('已复制 Markdown 周报到剪贴板', 'Copied Markdown report to clipboard'), 'ok');
     } else if (navigator.clipboard) {
       await navigator.clipboard.writeText(md);
-      toast('已复制 Markdown 周报到剪贴板', 'ok');
+      toast(bi('已复制 Markdown 周报到剪贴板', 'Copied Markdown report to clipboard'), 'ok');
     }
   };
 
   const exportReport = async () => {
     const res = await attempt(() => api.exportWorklogReport({ range, project: project || undefined }));
     if (res?.file) {
-      toast(`已导出周报：${res.file}`, 'ok');
+      toast(bi(`已导出周报：${res.file}`, `Exported report: ${res.file}`), 'ok');
     }
   };
 
   const exportLabel =
     range === 'week'
-      ? '导出「本周做了什么」.md'
+      ? bi('导出「本周做了什么」.md', 'Export Weekly Report .md')
       : range === 'today'
-        ? '导出「今日工作日志」.md'
-        : '导出「本月工作日志」.md';
+        ? bi('导出「今日工作日志」.md', 'Export Today Log .md')
+        : bi('导出「本月工作日志」.md', 'Export Monthly Log .md');
 
   return (
     <div className="page v5-worklog" data-testid="worklog-page">
       <div className="v5-worklog-head">
         <div>
-          <h2>工作日志</h2>
-          <p className="muted">
-            自动记录新建、修改和收到的文件，按日与项目排成时间线；一键生成「本周做了什么」Markdown 周报素材。
+          <h2>{bi('工作日志', 'Work Log')}</h2>
+          <p className="muted small">
+            {bi('按日与项目聚合动态 · 一键生成周报', 'Daily & project timeline with one-click Markdown reports')}
           </p>
         </div>
         <div className="row gap center">
@@ -135,14 +137,14 @@ export function WorkLogView({
             onClick={() => setShowPreview((v) => !v)}
             data-testid="worklog-preview-toggle"
           >
-            <Icon name="file" size={14} /> {showPreview ? '收起周报预览' : '预览周报'}
+            <Icon name="file" size={14} /> {showPreview ? bi('收起周报预览', 'Hide Preview') : bi('预览周报', 'Preview Report')}
           </button>
           <button
             className="btn"
             onClick={() => void copyReport()}
             data-testid="worklog-copy"
           >
-            <Icon name="copy" size={14} /> 复制周报
+            <Icon name="copy" size={14} /> {bi('复制周报', 'Copy Report')}
           </button>
           <button
             className="btn btn-primary"
@@ -155,7 +157,7 @@ export function WorkLogView({
       </div>
 
       <div className="v5-worklog-toolbar">
-        <div className="seg seg-text" role="group" aria-label="时间范围">
+        <div className="seg seg-text" role="group" aria-label={bi('时间范围', 'Time Range')}>
           {RANGE_OPTIONS.map((opt) => (
             <button
               key={opt.id}
@@ -163,25 +165,25 @@ export function WorkLogView({
               onClick={() => setRange(opt.id)}
               data-testid={`worklog-range-${opt.id}`}
             >
-              {opt.label}
+              {bi(opt.zh, opt.en)}
             </button>
           ))}
         </div>
 
-        <div className="seg seg-text" role="group" aria-label="聚合方式">
+        <div className="seg seg-text" role="group" aria-label={bi('聚合方式', 'Group By')}>
           <button
             className={mode === 'day' ? 'on' : ''}
             onClick={() => setMode('day')}
             data-testid="worklog-mode-day"
           >
-            按日时间线
+            {bi('按日时间线', 'By Day')}
           </button>
           <button
             className={mode === 'project' ? 'on' : ''}
             onClick={() => setMode('project')}
             data-testid="worklog-mode-project"
           >
-            按项目分组
+            {bi('按项目分组', 'By Project')}
           </button>
         </div>
 
@@ -191,7 +193,7 @@ export function WorkLogView({
           onChange={(e) => setProject(e.target.value)}
           data-testid="worklog-project-select"
         >
-          <option value="">全部项目（{data?.availableProjects.length ?? 0}）</option>
+          <option value="">{bi(`全部项目（${data?.availableProjects.length ?? 0}）`, `All Projects (${data?.availableProjects.length ?? 0})`)}</option>
           {(data?.availableProjects ?? []).map((p) => (
             <option key={p} value={p}>{p}</option>
           ))}
@@ -202,7 +204,7 @@ export function WorkLogView({
           <input
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
-            placeholder="筛选文件名、目录或分类…"
+            placeholder={bi('筛选文件名、目录或分类…', 'Filter filename, folder, or category…')}
             data-testid="worklog-filter"
           />
           {filterText && (
@@ -222,19 +224,19 @@ export function WorkLogView({
       {data && (
         <div className="v5-stat-strip" data-testid="worklog-stats">
           <div className="v5-stat-card">
-            <span className="muted small">总动态文件</span>
+            <span className="muted small">{bi('总动态文件', 'Total Events')}</span>
             <b className="mono">{data.totalFiles}</b>
           </div>
           <div className="v5-stat-card">
-            <span className="muted small">新建</span>
+            <span className="muted small">{bi('新建', 'Created')}</span>
             <b className="mono is-created">{data.counts.created}</b>
           </div>
           <div className="v5-stat-card">
-            <span className="muted small">修改</span>
+            <span className="muted small">{bi('修改', 'Edited')}</span>
             <b className="mono is-modified">{data.counts.modified}</b>
           </div>
           <div className="v5-stat-card">
-            <span className="muted small">收到</span>
+            <span className="muted small">{bi('收到', 'Received')}</span>
             <b className="mono is-received">{data.counts.received}</b>
           </div>
         </div>
@@ -243,27 +245,27 @@ export function WorkLogView({
       {showPreview && (
         <div className="v5-report-preview" data-testid="worklog-report-preview">
           <div className="v5-report-head">
-            <b>Markdown 周报预览</b>
-            <span className="muted small">可直接复制到周报、邮件或飞书/钉钉文档</span>
+            <b>{bi('Markdown 周报预览', 'Markdown Report Preview')}</b>
+            <span className="muted small">{bi('可直接复制到周报、邮件或飞书/钉钉文档', 'Copy straight into weekly reports, email, or docs')}</span>
             <div className="spacer" />
-            <button className="btn btn-xs" onClick={() => void copyReport()}>复制全文</button>
+            <button className="btn btn-xs" onClick={() => void copyReport()}>{bi('复制全文', 'Copy All')}</button>
           </div>
           <pre className="v5-report-pre mono">{report}</pre>
         </div>
       )}
 
       {busy && !data ? (
-        <div className="muted pad">加载工作日志中…</div>
+        <div className="muted pad">{bi('加载工作日志中…', 'Loading work log…')}</div>
       ) : !state.roots.length ? (
         <div className="empty-state">
-          <h3>还没有关联文件夹</h3>
-          <p>关联工作文件夹或完成「首次十分钟理好」向导后，这里会自动记录每天新建、修改和收到的文件。</p>
+          <h3>{bi('还没有关联文件夹', 'No Linked Folders')}</h3>
+          <p>{bi('关联工作文件夹或完成「首次十分钟理好」向导后，这里会自动记录每天新建、修改和收到的文件。', 'Link a folder to start recording daily created, edited, and received files automatically.')}</p>
         </div>
       ) : mode === 'day' ? (
         filteredDays.length === 0 ? (
           <div className="empty-state" data-testid="worklog-empty">
-            <h3>该范围内暂无文件动态</h3>
-            <p>可以切换到「本周」或「本月」，或者在文件夹里新建/修改文件后点右上角「扫描」。</p>
+            <h3>{bi('该范围内暂无文件动态', 'No File Activity in Range')}</h3>
+            <p>{bi('可以切换到「本周」或「本月」，或者在文件夹里新建/修改文件后点右上角「扫描」。', 'Try switching to This Week / This Month, or rescan folders after edits.')}</p>
           </div>
         ) : (
           <div className="v5-timeline" data-testid="worklog-timeline">
@@ -272,7 +274,7 @@ export function WorkLogView({
                 <div className="v5-day-head">
                   <span className="v5-day-dot" aria-hidden />
                   <h3>{day.label}</h3>
-                  <span className="mini-badge">{day.count} 个文件</span>
+                  <span className="mini-badge">{bi(`${day.count} 个文件`, `${day.count} files`)}</span>
                 </div>
                 <div className="v5-day-projects">
                   {day.projects.map((proj) => (
@@ -281,9 +283,9 @@ export function WorkLogView({
                         <Icon name="folder" size={14} />
                         <b>{proj.project}</b>
                         {proj.rootLabel !== proj.project && (
-                          <span className="muted small">（{proj.rootLabel}）</span>
+                          <span className="muted small"> ({proj.rootLabel})</span>
                         )}
-                        <span className="mini-badge">{proj.count} 项</span>
+                        <span className="mini-badge">{bi(`${proj.count} 项`, `${proj.count}`)}</span>
                       </div>
                       <div className="v5-log-list">
                         {proj.items.map((item) => (
@@ -304,8 +306,8 @@ export function WorkLogView({
         )
       ) : filteredProjects.length === 0 ? (
         <div className="empty-state" data-testid="worklog-empty">
-          <h3>该范围内暂无项目记录</h3>
-          <p>尝试切换时间范围或清除筛选关键字。</p>
+          <h3>{bi('该范围内暂无项目记录', 'No Project Activity in Range')}</h3>
+          <p>{bi('尝试切换时间范围或清除筛选关键字。', 'Try changing the time range or clearing filters.')}</p>
         </div>
       ) : (
         <div className="v5-proj-grid" data-testid="worklog-projects">
@@ -320,9 +322,9 @@ export function WorkLogView({
                   )}
                 </div>
                 <div className="row gap center small">
-                  <span className="pill">新建 {proj.created}</span>
-                  <span className="pill">修改 {proj.modified}</span>
-                  <span className="pill">收到 {proj.received}</span>
+                  <span className="pill">{bi('新建', 'New')} {proj.created}</span>
+                  <span className="pill">{bi('修改', 'Edit')} {proj.modified}</span>
+                  <span className="pill">{bi('收到', 'Recv')} {proj.received}</span>
                 </div>
               </div>
               <div className="v5-log-list">
@@ -355,7 +357,9 @@ function WorkLogRow({
   onSelect: () => void;
   onJump: () => void;
 }) {
+  const { locale, bi } = useLocale();
   const cat = item.category || item.suggestedCategory;
+  const actPair = ACTION_TEXT[item.action];
   return (
     <div
       className="v5-log-row"
@@ -363,33 +367,33 @@ function WorkLogRow({
       onDoubleClick={() => void attempt(() => api.openFile(item.fileId))}
       data-testid="worklog-row"
     >
-      <span className={`v5-act-badge is-${item.action}`}>{ACTION_TEXT[item.action]}</span>
+      <span className={`v5-act-badge is-${item.action}`}>{bi(actPair[0], actPair[1])}</span>
       <span className="v5-log-name" title={item.path}>{item.name}</span>
       {cat && (
         <span className="pill v5-log-cat">
           <span className="cat-dot" style={{ background: catColor(cat) }} />
-          {cat}
+          {displayCategory(cat, locale)}
         </span>
       )}
       <span className="v5-log-rel muted small" title={item.path}>{item.relPath}</span>
       <span className="muted small mono nowrap">{fmtSize(item.size)}</span>
       <span className="muted small mono nowrap">{showDate ? `${item.date} ${item.time}` : item.time}</span>
       <div className="v5-log-actions" onClick={(e) => e.stopPropagation()}>
-        <button className="btn btn-xs" onClick={onSelect} title="在右侧查看详情">详情</button>
-        <button className="btn btn-xs" onClick={onJump} title="在文件库中定位">定位</button>
+        <button className="btn btn-xs" onClick={onSelect} title={bi('在右侧查看详情', 'Inspect Details')}>{bi('详情', 'Info')}</button>
+        <button className="btn btn-xs" onClick={onJump} title={bi('在文件库中定位', 'Locate in All Files')}>{bi('定位', 'Locate')}</button>
         <button
           className="btn btn-xs btn-primary"
           onClick={() => void attempt(() => api.openFile(item.fileId))}
-          title="用系统默认程序打开"
+          title={bi('用系统默认程序打开', 'Open with default app')}
         >
-          打开
+          {bi('打开', 'Open')}
         </button>
         <button
           className="btn btn-xs"
           onClick={() => void attempt(() => api.showInFolder(item.fileId))}
-          title="在资源管理器中显示"
+          title={bi('在资源管理器中显示', 'Show in Explorer')}
         >
-          文件夹
+          {bi('文件夹', 'Folder')}
         </button>
       </div>
     </div>

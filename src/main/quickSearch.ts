@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { BrowserWindow, screen } from 'electron';
 import { THEME_WINDOW_BG, type ThemeId } from '../core/theme';
+import type { Locale } from '../core/i18n';
 
 const QUICK_WIDTH = 680;
 const QUICK_HEIGHT = 460;
@@ -8,13 +9,15 @@ const QUICK_HEIGHT = 460;
 export class QuickSearchController {
   private win: BrowserWindow | null = null;
   private theme: ThemeId;
+  private locale: Locale;
   private disposing = false;
   private lastShownAt = 0;
   private hadFocusSinceShow = false;
   private readyPromise: Promise<void> | null = null;
 
-  constructor(initialTheme: ThemeId = 'standard') {
+  constructor(initialTheme: ThemeId = 'standard', initialLocale: Locale = 'zh') {
     this.theme = initialTheme;
+    this.locale = initialLocale;
   }
 
   /** Pre-warm the hidden frameless window so pressing the global shortcut shows it in <1s. */
@@ -32,7 +35,7 @@ export class QuickSearchController {
       skipTaskbar: true,
       show: false,
       backgroundColor: THEME_WINDOW_BG[this.theme],
-      title: '素库 快捷搜索',
+      title: '文枢 · Bureau 快捷搜索',
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
         contextIsolation: true,
@@ -67,7 +70,11 @@ export class QuickSearchController {
         this.readyPromise = null;
       }
     });
-    const url = this.theme === 'standard' ? 'suku://app/quick.html' : `suku://app/quick.html?theme=${this.theme}`;
+    const qs = new URLSearchParams();
+    if (this.theme !== 'standard') qs.set('theme', this.theme);
+    if (this.locale !== 'zh') qs.set('lang', this.locale);
+    const qStr = qs.toString();
+    const url = qStr ? `suku://app/quick.html?${qStr}` : 'suku://app/quick.html';
     this.readyPromise = w.loadURL(url).catch(() => undefined);
     return w;
   }
@@ -94,7 +101,7 @@ export class QuickSearchController {
     w.setAlwaysOnTop(true, 'floating');
     w.show();
     w.focus();
-    w.webContents.send('suku:event', { type: 'quick-search-opened', theme: this.theme });
+    w.webContents.send('suku:event', { type: 'quick-search-opened', theme: this.theme, locale: this.locale });
   }
 
   hide() {
@@ -116,6 +123,13 @@ export class QuickSearchController {
     if (this.win && !this.win.isDestroyed()) {
       this.win.setBackgroundColor(THEME_WINDOW_BG[theme]);
       this.win.webContents.send('suku:event', { type: 'theme-changed', theme });
+    }
+  }
+
+  setLocale(locale: Locale) {
+    this.locale = locale;
+    if (this.win && !this.win.isDestroyed()) {
+      this.win.webContents.send('suku:event', { type: 'locale-changed', locale });
     }
   }
 

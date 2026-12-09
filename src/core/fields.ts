@@ -102,6 +102,44 @@ export function extractFieldSuggestions(relPath: string, fields: FieldDef[]): Fi
   return out;
 }
 
+/** Suggest field values from extracted document / OCR text (capped to first 24k chars). */
+export function extractFieldSuggestionsFromText(text: string, fields: FieldDef[], sourceLabel = '文档正文'): FieldSuggestion[] {
+  const sample = String(text ?? '').slice(0, 24000);
+  if (!sample.trim()) return [];
+  const out: FieldSuggestion[] = [];
+  for (const f of fields) {
+    let found: FieldSuggestion | null = null;
+    for (const p of f.patterns) {
+      let re: RegExp;
+      try {
+        re = new RegExp(p, 'i');
+      } catch {
+        continue;
+      }
+      const m = re.exec(sample);
+      if (!m) continue;
+      const raw = (m[1] ?? m[0]).trim();
+      if (!raw) continue;
+      const norm = normalizeFieldValue(f, f.type === 'multiselect' ? [raw] : raw);
+      if (norm === null || norm === '' || norm === '[]') continue;
+      const val = f.type === 'multiselect' ? raw : norm;
+      found = { fieldId: f.id, fieldName: f.name, value: val, source: sourceLabel };
+      break;
+    }
+    if (!found && (f.type === 'select' || f.type === 'multiselect')) {
+      for (const opt of f.options) {
+        const cleanOpt = opt.trim();
+        if (cleanOpt && keywordRegex(cleanOpt).test(sample)) {
+          found = { fieldId: f.id, fieldName: f.name, value: cleanOpt, source: sourceLabel };
+          break;
+        }
+      }
+    }
+    if (found) out.push(found);
+  }
+  return out;
+}
+
 /** Normalise a raw value for a field type; returns null when invalid. */
 export function normalizeFieldValue(field: Pick<FieldDef, 'type' | 'options'>, raw: unknown): string | null {
   if (raw === null || raw === undefined) return '';
