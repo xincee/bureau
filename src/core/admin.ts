@@ -6,7 +6,7 @@ import {
   type AdminItemMode, type AdminItemStatus, type AdminLogAction, type AdminPhoneStatus,
   type AdminSocialStatus, type SealMeta, type SealMode,
 } from './adminMeta';
-import { isYmd, ymd } from './reminders';
+import { daysBetween, isYmd, ymd } from './reminders';
 import type { Store } from './store';
 
 /**
@@ -58,6 +58,7 @@ export interface AdminItem {
   sealImage: string;
   sealMm: number;
   hasSealPin: boolean;
+  expireDate: string;
   createdAt: number;
   updatedAt: number;
   /** Live counts computed from related tables. */
@@ -88,6 +89,7 @@ export interface AdminItemInput {
   sealMm?: number;
   /** undefined = keep existing on update; '' = clear PIN; non-empty = set/replace PIN. */
   sealPin?: string;
+  expireDate?: string;
 }
 
 export interface AdminLog {
@@ -262,6 +264,7 @@ export interface AdminSummary {
   socialCount: number;
   sealCount: number;
   sealUsageCount: number;
+  expiringSoonCount: number;
 }
 
 export interface PersonHandover {
@@ -370,6 +373,7 @@ export function listAdminItems(store: Store, filter: { q?: string; category?: st
         sealImage: String(r.seal_image ?? ''),
         sealMm: normalizeSealMm(r.seal_mm, 42),
         hasSealPin: !!String(r.seal_pin_hash ?? '').trim(),
+        expireDate: String(r.expire_date ?? ''),
         createdAt: Number(r.created_at ?? 0),
         updatedAt: Number(r.updated_at ?? 0),
         openLoanQty,
@@ -409,6 +413,10 @@ export function saveAdminItem(store: Store, input: AdminItemInput): AdminItem {
   const note = clean(input.note, 500);
   const supplier = clean(input.supplier, 120);
   const unitPrice = clean(input.unitPrice, 80);
+  const expireDateRaw = input.expireDate === undefined ? undefined : clean(input.expireDate, 20);
+  if (expireDateRaw && !isYmd(expireDateRaw)) {
+    throw new Error('到期/年检日期格式应为 YYYY-MM-DD');
+  }
   const now = Date.now();
 
   if (input.id) {
@@ -432,9 +440,10 @@ export function saveAdminItem(store: Store, input: AdminItemInput): AdminItem {
     const nextSealMm = input.sealMm === undefined ? normalizeSealMm(existing.seal_mm, 42) : normalizeSealMm(input.sealMm, 42);
     const nextSealPinHash =
       input.sealPin === undefined ? String(existing.seal_pin_hash ?? '') : input.sealPin === '' ? '' : hashSealPin(input.sealPin);
+    const nextExpireDate = expireDateRaw === undefined ? String(existing.expire_date ?? '') : expireDateRaw;
     store.run(
-      `UPDATE admin_items SET code=?, name=?, category=?, mode=?, spec=?, unit=?, total_qty=?, available_qty=?, min_stock=?, location=?, custodian=?, status=?, file_id=?, file_name=?, note=?, supplier=?, unit_price=?, seal_image=?, seal_mm=?, seal_pin_hash=?, updated_at=? WHERE id=?`,
-      [code, name, category, mode, spec, unit, totalQty, nextAvail, minStock, location, custodian, status, fileId, fileName, note, supplier, unitPrice, nextSealImage, nextSealMm, nextSealPinHash, now, input.id],
+      `UPDATE admin_items SET code=?, name=?, category=?, mode=?, spec=?, unit=?, total_qty=?, available_qty=?, min_stock=?, location=?, custodian=?, status=?, file_id=?, file_name=?, note=?, supplier=?, unit_price=?, seal_image=?, seal_mm=?, seal_pin_hash=?, expire_date=?, updated_at=? WHERE id=?`,
+      [code, name, category, mode, spec, unit, totalQty, nextAvail, minStock, location, custodian, status, fileId, fileName, note, supplier, unitPrice, nextSealImage, nextSealMm, nextSealPinHash, nextExpireDate, now, input.id],
     );
     return listAdminItems(store).find((x) => x.id === input.id)!;
   }
@@ -444,10 +453,11 @@ export function saveAdminItem(store: Store, input: AdminItemInput): AdminItem {
   const sealImage = input.sealImage ? normalizeSealImage(input.sealImage) : '';
   const sealMm = normalizeSealMm(input.sealMm, 42);
   const sealPinHash = input.sealPin ? hashSealPin(input.sealPin) : '';
+  const expireDate = expireDateRaw ?? '';
   store.run(
-    `INSERT INTO admin_items (code, name, category, mode, spec, unit, total_qty, available_qty, min_stock, location, custodian, status, file_id, file_name, note, supplier, unit_price, seal_image, seal_mm, seal_pin_hash, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [code, name, category, mode, spec, unit, totalQty, availableQty, minStock, location, custodian, status, fileId, fileName, note, supplier, unitPrice, sealImage, sealMm, sealPinHash, now, now],
+    `INSERT INTO admin_items (code, name, category, mode, spec, unit, total_qty, available_qty, min_stock, location, custodian, status, file_id, file_name, note, supplier, unit_price, seal_image, seal_mm, seal_pin_hash, expire_date, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [code, name, category, mode, spec, unit, totalQty, availableQty, minStock, location, custodian, status, fileId, fileName, note, supplier, unitPrice, sealImage, sealMm, sealPinHash, expireDate, now, now],
   );
   const id = store.lastId();
   return listAdminItems(store).find((x) => x.id === id)!;
@@ -873,15 +883,36 @@ export function batchReturnAdminLoans(store: Store, input: BatchReturnInput): { 
   return { returnedCount: picks.length };
 }
 
-export function exportSealLedgerMarkdown(store: Store, opts: { itemId?: number } = {}): string {
-  const all = listAdminLogs(store, { itemId: opts.itemId, limit: 500 }).filter(
+function fmtTimestamp(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function sealLedgerLogs(store: Store, opts: { itemId?: number } = {}): AdminLog[] {
+  return listAdminLogs(store, { itemId: opts.itemId, limit: 500 }).filter(
     (l) => l.action === 'seal' || l.itemCategory === '证件印章',
   );
-  const fmt = (ms: number) => {
-    const d = new Date(ms);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
+}
+
+export function csvCell(v: unknown): string {
+  const s = String(v ?? '');
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function buildCsv(headers: string[], rows: unknown[][]): string {
+  const lines = [headers.map(csvCell).join(',')];
+  for (const row of rows) {
+    lines.push(row.map(csvCell).join(','));
+  }
+  return `\uFEFF${lines.join('\n')}`;
+}
+
+export function exportSealLedgerMarkdown(store: Store, opts: { itemId?: number } = {}): string {
+  const all = sealLedgerLogs(store, opts);
   const lines = [
     `# 公章与证照用印 / 外带审计台账`,
     `导出时间：${ymd()} · 共 ${all.length} 条记录`,
@@ -898,11 +929,56 @@ export function exportSealLedgerMarkdown(store: Store, opts: { itemId?: number }
         : `${l.qty}${l.itemUnit}${l.dueDate ? ` · 应还 ${l.dueDate}` : ''}`;
     const cell = (v: string) => (v || '—').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
     lines.push(
-      `| ${fmt(l.createdAt)} | ${cell(l.itemName)} | ${modeLabel} | ${cell(l.person)} | ${cell(l.counterparty)} | ${cell(approverPart)} | ${copyPart} | ${cell(l.fileName)} |`,
+      `| ${fmtTimestamp(l.createdAt)} | ${cell(l.itemName)} | ${modeLabel} | ${cell(l.person)} | ${cell(l.counterparty)} | ${cell(approverPart)} | ${copyPart} | ${cell(l.fileName)} |`,
     );
   }
   if (!all.length) lines.push('| — | 暂无记录 | — | — | — | — | — | — |');
   return lines.join('\n');
+}
+
+export function exportSealLedgerCsv(store: Store, opts: { itemId?: number } = {}): string {
+  const all = sealLedgerLogs(store, opts);
+  const headers = ['时间', '印章/证照', '方式', '申请人', '部门', '对方单位', '事由', '批准人', '份数', '含骑缝', '留档文件', '备注'];
+  const rows = all.map((l) => [
+    fmtTimestamp(l.createdAt),
+    l.itemName,
+    formatAdminLogAction(l.action, l.itemMode, l.sealMeta?.mode),
+    l.person,
+    l.department,
+    l.counterparty,
+    l.purpose,
+    l.sealMeta?.approver ?? '',
+    l.action === 'seal' ? (l.sealMeta?.copies ?? l.qty) : l.qty,
+    l.action === 'seal' ? (l.sealMeta?.crossPage ? '是' : '否') : '',
+    l.fileName,
+    l.note,
+  ]);
+  return buildCsv(headers, rows);
+}
+
+export function exportAdminItemsCsv(store: Store): string {
+  const items = listAdminItems(store);
+  const headers = ['编号', '名称', '分类', '类型', '规格', '单位', '在库数', '总数', '借出未还', '预警线', '存放位置', '保管人', '到期/年检日', '供应商', '参考单价', '状态', '备注'];
+  const rows = items.map((it) => [
+    it.code,
+    it.name,
+    it.category,
+    it.mode === 'reusable' ? '可借还' : '消耗品',
+    it.spec,
+    it.unit,
+    it.availableQty,
+    it.totalQty,
+    it.openLoanQty,
+    it.minStock,
+    it.location,
+    it.custodian,
+    it.expireDate,
+    it.supplier,
+    it.unitPrice,
+    ADMIN_ITEM_STATUS_LABEL[it.status],
+    it.note,
+  ]);
+  return buildCsv(headers, rows);
 }
 
 // ------------------------------------------------------------------ Work Phones & Nested Social Accounts
@@ -1139,6 +1215,8 @@ export function adminSummary(store: Store): AdminSummary {
   const socialCount = Number(store.get<Row>('SELECT COUNT(*) AS n FROM admin_social_accounts')?.n ?? 0);
   const sealCount = items.filter((i) => i.category === '证件印章').length;
   const sealUsageCount = Number(store.get<Row>("SELECT COUNT(*) AS n FROM admin_logs WHERE action = 'seal'")?.n ?? 0);
+  const today = ymd();
+  const expiringSoonCount = items.filter((i) => i.status !== 'retired' && !!i.expireDate && daysBetween(today, i.expireDate) <= 30).length;
   return {
     itemCount: items.length,
     lowStockCount: items.filter((i) => i.lowStock).length,
@@ -1147,6 +1225,7 @@ export function adminSummary(store: Store): AdminSummary {
     socialCount,
     sealCount,
     sealUsageCount,
+    expiringSoonCount,
   };
 }
 

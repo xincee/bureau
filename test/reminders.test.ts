@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Store } from '../src/core/store';
+import { saveAdminItem } from '../src/core/admin';
 import { scanRoot } from '../src/core/indexer';
 import {
   addDays, addReminder, computeReminders, currentThreshold, dashboardReminders, daysBetween, deleteReminder, listReminders, loadStates, markDone, markNotified,
@@ -183,5 +184,54 @@ describe('reminders in the store', () => {
     expect(left).toHaveLength(1);
     expect(left[0].fileId).toBeNull();
     expect(left[0].fileName).toBe('a.pdf');
+  });
+
+  it('collects admin_items expire_date reminders, excludes retired items, and supports done / snooze / renewal', async () => {
+    const store = await Store.open(null, WASM);
+    const lic = saveAdminItem(store, {
+      code: 'ZZ-01',
+      name: '营业执照正本',
+      category: '证件印章',
+      custodian: '刘行政',
+      location: '保险柜1格',
+      expireDate: '2026-12-20',
+    });
+    saveAdminItem(store, {
+      code: 'OLD-01',
+      name: '作废许可证',
+      category: '证件印章',
+      status: 'retired',
+      expireDate: '2026-12-10',
+    });
+
+    const items = listReminders(store, '2026-12-03');
+    expect(items).toHaveLength(1);
+    const r = items[0];
+    expect(r.key).toBe(`admin-item-expire:${lic.id}:2026-12-20`);
+    expect(r.fieldName).toBe('证照/资产到期');
+    expect(r.remindDays).toEqual([30, 7, 1]);
+    expect(r.title).toBe('证照/资产到期：营业执照正本（ZZ-01）');
+    expect(r.note).toBe('证件印章 · 保管人 刘行政 · 保险柜1格');
+    expect(r.status).toBe('active');
+    expect(r.threshold).toBe(30);
+
+    // Snooze hides from attention until snoozeUntil, then reactivates; markDone completes it
+    snooze(store, r.key, 5, '2026-12-03');
+    expect(listReminders(store, '2026-12-05')[0].status).toBe('snoozed');
+    expect(listReminders(store, '2026-12-08')[0].status).toBe('active');
+
+    markDone(store, r.key);
+    expect(listReminders(store, '2026-12-19')[0].status).toBe('done');
+
+    reopen(store, r.key);
+    expect(listReminders(store, '2026-12-21')[0].status).toBe('overdue');
+
+    // Updating expireDate creates a fresh key and reminder cycle
+    saveAdminItem(store, { id: lic.id, name: lic.name, expireDate: '2027-12-20' });
+    const renewed = listReminders(store, '2026-12-21');
+    expect(renewed).toHaveLength(1);
+    expect(renewed[0].key).toBe(`admin-item-expire:${lic.id}:2027-12-20`);
+    expect(renewed[0].status).toBe('upcoming');
+    store.close();
   });
 });

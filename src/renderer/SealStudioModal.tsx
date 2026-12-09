@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api, mediaUrl, type AdminItem, type AdminLog, type FileRow, type StampPlacement } from './api';
+import { api, mediaUrl, today, type AdminItem, type AdminLog, type FileRow, type StampPlacement } from './api';
 import { loadPdfjs } from './QuickLook';
 import { compositeImageWithStamps } from './sealCutout';
 import { attempt, Icon, Modal, toast } from './ui';
@@ -10,6 +10,34 @@ interface UiStamp extends StampPlacement {
 
 const PT_TO_MM = 25.4 / 72;
 const STAMP_EXTS = new Set(['pdf', 'png', 'jpg', 'jpeg', 'webp']);
+const LAST_AUDIT_KEY = 'bureau:seal-last-audit:v1';
+
+function cleanAsciiDate(raw: string | undefined): string {
+  return String(raw ?? '').replace(/[^\x20-\x7E]/g, '').trim().slice(0, 24);
+}
+
+function loadLastSealAudit(): { person: string; department: string; approver: string } {
+  try {
+    const raw = window.localStorage.getItem(LAST_AUDIT_KEY);
+    if (!raw) return { person: '', department: '', approver: '' };
+    const parsed = JSON.parse(raw);
+    return {
+      person: typeof parsed?.person === 'string' ? parsed.person : '',
+      department: typeof parsed?.department === 'string' ? parsed.department : '',
+      approver: typeof parsed?.approver === 'string' ? parsed.approver : '',
+    };
+  } catch {
+    return { person: '', department: '', approver: '' };
+  }
+}
+
+function saveLastSealAudit(audit: { person: string; department: string; approver: string }): void {
+  try {
+    window.localStorage.setItem(LAST_AUDIT_KEY, JSON.stringify(audit));
+  } catch {
+    // Ignore localStorage failures (disabled or quota exceeded).
+  }
+}
 
 export function SealStudioModal({
   initialFile,
@@ -45,15 +73,18 @@ export function SealStudioModal({
   const [widthMm, setWidthMm] = useState(42);
   const [rotationDeg, setRotationDeg] = useState(0);
   const [opacity, setOpacity] = useState(0.92);
+  const [dateEnabled, setDateEnabled] = useState(false);
+  const [dateValue, setDateValue] = useState(() => today());
   const [crossPage, setCrossPage] = useState(false);
   const [crossPageY, setCrossPageY] = useState(0.5);
 
   // Audit form
-  const [person, setPerson] = useState('');
-  const [department, setDepartment] = useState('');
+  const [initialAudit] = useState(loadLastSealAudit);
+  const [person, setPerson] = useState(initialAudit.person);
+  const [department, setDepartment] = useState(initialAudit.department);
   const [counterparty, setCounterparty] = useState('');
   const [purpose, setPurpose] = useState('');
-  const [approver, setApprover] = useState('');
+  const [approver, setApprover] = useState(initialAudit.approver);
   const [sealPin, setSealPin] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -218,13 +249,30 @@ export function SealStudioModal({
 
   const pageStamps = useMemo(() => stamps.filter((s) => s.pageIndex === pageIdx), [stamps, pageIdx]);
 
-  const addStampAt = (xRatio: number, yRatio: number) => {
+  const pickExternalFile = async () => {
+    const picked = await attempt(() => api.adminPickStampFile());
+    if (picked) setFile(picked);
+  };
+
+  const addStampAt = (xRatio: number, yRatio: number, targetPageIdx?: number) => {
     if (!selectedSeal?.sealImage) {
       toast('请先在印章配置中上传透明底图', 'error');
       return;
     }
+    const pIdx = Math.max(0, Math.min(pageCount - 1, targetPageIdx ?? pageIdx));
+    if (pIdx !== pageIdx) setPageIdx(pIdx);
     const uid = `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const next: UiStamp = { uid, pageIndex: pageIdx, xRatio, yRatio, widthMm, rotationDeg, opacity };
+    const activeDate = dateEnabled ? (dateValue.trim() || today()) : undefined;
+    const next: UiStamp = {
+      uid,
+      pageIndex: pIdx,
+      xRatio,
+      yRatio,
+      widthMm,
+      rotationDeg,
+      opacity,
+      ...(activeDate !== undefined ? { dateStamp: activeDate } : {}),
+    };
     setStamps((prev) => [...prev, next]);
     setActiveUid(uid);
   };
@@ -255,6 +303,25 @@ export function SealStudioModal({
     }
   };
 
+  const isDateOn = activeStamp ? activeStamp.dateStamp !== undefined : dateEnabled;
+  const shownDate = activeStamp && activeStamp.dateStamp !== undefined ? activeStamp.dateStamp : dateValue;
+
+  const onToggleDate = (checked: boolean) => {
+    setDateEnabled(checked);
+    const nextDate = checked ? (dateValue.trim() || today()) : undefined;
+    if (checked && !dateValue.trim()) setDateValue(today());
+    if (activeUid) {
+      setStamps((prev) => prev.map((s) => (s.uid === activeUid ? { ...s, dateStamp: nextDate } : s)));
+    }
+  };
+
+  const onChangeDate = (val: string) => {
+    setDateValue(val);
+    if (activeUid && activeStamp?.dateStamp !== undefined) {
+      setStamps((prev) => prev.map((s) => (s.uid === activeUid ? { ...s, dateStamp: val } : s)));
+    }
+  };
+
   const removeStamp = (uid: string) => {
     setStamps((prev) => prev.filter((s) => s.uid !== uid));
     if (activeUid === uid) setActiveUid(null);
@@ -269,18 +336,22 @@ export function SealStudioModal({
     }
     setSubmitting(true);
     try {
+      const placements: StampPlacement[] = stamps.map(({ pageIndex, xRatio, yRatio, widthMm: w, rotationDeg: rot, opacity: op, dateStamp: ds }) => {
+        const cleanDate = cleanAsciiDate(ds);
+        return {
+          pageIndex,
+          xRatio,
+          yRatio,
+          widthMm: w,
+          rotationDeg: rot,
+          opacity: op,
+          ...(cleanDate ? { dateStamp: cleanDate } : {}),
+        };
+      });
       let stampedImageBase64: string | undefined;
       if (!isPdf) {
-        stampedImageBase64 = await compositeImageWithStamps(mediaUrl(file.id), selectedSeal.sealImage, stamps, pageWidthMm);
+        stampedImageBase64 = await compositeImageWithStamps(mediaUrl(file.id), selectedSeal.sealImage, placements, pageWidthMm);
       }
-      const placements: StampPlacement[] = stamps.map(({ pageIndex, xRatio, yRatio, widthMm: w, rotationDeg: rot, opacity: op }) => ({
-        pageIndex,
-        xRatio,
-        yRatio,
-        widthMm: w,
-        rotationDeg: rot,
-        opacity: op,
-      }));
       const res = await attempt(
         () =>
           api.adminApplySeal({
@@ -300,6 +371,11 @@ export function SealStudioModal({
         '已完成盖章、归档副本并记入用印台账',
       );
       if (res) {
+        saveLastSealAudit({
+          person: person.trim(),
+          department: department.trim(),
+          approver: approver.trim(),
+        });
         await onDone(res);
         onClose();
       }
@@ -330,7 +406,17 @@ export function SealStudioModal({
         <div className="v5-seal-left">
           {!file ? (
             <div className="v5-seal-picker">
-              <h4>第一步：选择要盖章的 PDF 或图片文件</h4>
+              <div className="row between center gap">
+                <h4 style={{ margin: 0 }}>第一步：选择要盖章的 PDF 或图片文件</h4>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={pickExternalFile}
+                  data-testid="seal-pick-external"
+                >
+                  <Icon name="folderPlus" size={14} /> 从电脑选文件并盖章
+                </button>
+              </div>
               <input
                 className="input"
                 value={fileQ}
@@ -361,23 +447,43 @@ export function SealStudioModal({
                   <b className="truncate" title={file.name}>{file.name}</b>
                   <span className="muted small">{pageSizeText}</span>
                 </div>
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={pickExternalFile}
+                  disabled={submitting}
+                  data-testid="seal-pick-external"
+                >
+                  <Icon name="folderPlus" size={12} /> 从电脑选文件并盖章
+                </button>
                 {!initialFile && (
-                  <button className="btn btn-xs" onClick={() => setFile(null)}>重选文件</button>
+                  <button type="button" className="btn btn-xs" onClick={() => setFile(null)}>重选文件</button>
                 )}
               </div>
 
               {isPdf && (
                 <div className="v5-seal-page-bar">
-                  <button className="btn btn-xs" disabled={pageIdx <= 0} onClick={() => setPageIdx((i) => Math.max(0, i - 1))} data-testid="seal-page-prev">
+                  <button type="button" className="btn btn-xs" disabled={pageIdx <= 0} onClick={() => setPageIdx((i) => Math.max(0, i - 1))} data-testid="seal-page-prev">
                     上一页
                   </button>
                   <span className="mono small" data-testid="seal-page-indicator">第 {pageIdx + 1} / {pageCount} 页</span>
-                  <button className="btn btn-xs" disabled={pageIdx >= pageCount - 1} onClick={() => setPageIdx((i) => Math.min(pageCount - 1, i + 1))} data-testid="seal-page-next">
+                  <button type="button" className="btn btn-xs" disabled={pageIdx >= pageCount - 1} onClick={() => setPageIdx((i) => Math.min(pageCount - 1, i + 1))} data-testid="seal-page-next">
                     下一页
                   </button>
-                  <button className="btn btn-xs" onClick={() => addStampAt(0.75, 0.78)} data-testid="seal-add-stamp">
+                  <button type="button" className="btn btn-xs" onClick={() => addStampAt(0.75, 0.78)} data-testid="seal-add-stamp">
                     <Icon name="plus" size={12} /> 在当前页放一枚印章
                   </button>
+                  <button type="button" className="btn btn-xs" onClick={() => addStampAt(0.76, 0.80)} data-testid="seal-preset-br">
+                    右下角落款
+                  </button>
+                  <button type="button" className="btn btn-xs" onClick={() => addStampAt(0.50, 0.50)} data-testid="seal-preset-center">
+                    居中
+                  </button>
+                  {pageCount >= 2 && (
+                    <button type="button" className="btn btn-xs" onClick={() => addStampAt(0.76, 0.80, pageCount - 1)} data-testid="seal-preset-last">
+                      末页右下角
+                    </button>
+                  )}
                   <span className="spacer" />
                   <span className="muted small">当前页 {pageStamps.length} 枚 · 点击页面定位或拖拽微调</span>
                 </div>
@@ -385,8 +491,14 @@ export function SealStudioModal({
 
               {!isPdf && (
                 <div className="v5-seal-page-bar">
-                  <button className="btn btn-xs" onClick={() => addStampAt(0.76, 0.78)} data-testid="seal-add-stamp">
+                  <button type="button" className="btn btn-xs" onClick={() => addStampAt(0.76, 0.78)} data-testid="seal-add-stamp">
                     <Icon name="plus" size={12} /> 加一枚印章
+                  </button>
+                  <button type="button" className="btn btn-xs" onClick={() => addStampAt(0.76, 0.80)} data-testid="seal-preset-br">
+                    右下角落款
+                  </button>
+                  <button type="button" className="btn btn-xs" onClick={() => addStampAt(0.50, 0.50)} data-testid="seal-preset-center">
+                    居中
                   </button>
                   <span className="spacer" />
                   <span className="muted small">点击图片放置或拖拽移动</span>
@@ -441,6 +553,11 @@ export function SealStudioModal({
                           }}
                         >
                           {selectedSeal?.sealImage && <img src={selectedSeal.sealImage} alt="seal" draggable={false} />}
+                          {cleanAsciiDate(st.dateStamp) && (
+                            <div className="v5-seal-date-overlay" data-testid="seal-date-overlay">
+                              {cleanAsciiDate(st.dateStamp)}
+                            </div>
+                          )}
                           <button
                             type="button"
                             className="v5-seal-del"
@@ -554,6 +671,24 @@ export function SealStudioModal({
                   onChange={(e) => updateActiveOrGlobal({ opacity: Number(e.target.value) / 100 })}
                 />
               </label>
+            </div>
+            <div className="v5-seal-date-box">
+              <label className="checkbox small">
+                <input
+                  type="checkbox"
+                  checked={isDateOn}
+                  onChange={(e) => onToggleDate(e.target.checked)}
+                  data-testid="seal-date-toggle"
+                />
+                印章下方加盖日期
+              </label>
+              <input
+                type="date"
+                className="input input-sm"
+                value={shownDate}
+                onChange={(e) => onChangeDate(e.target.value)}
+                data-testid="seal-date-input"
+              />
             </div>
             {isPdf && (
               <div className="v5-seal-cross-box">

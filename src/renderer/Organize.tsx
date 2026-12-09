@@ -85,7 +85,7 @@ export function OrganizeModal({ state, onClose, onDone, initialRoot, fromQueue: 
     const ok = await confirmDialog('确认执行整理', (
       <>
         <p>将新建 <b>{plan.dirsToCreate.length}</b> 个文件夹，改名/移动 <b>{plan.moves.length}</b> 个文件。</p>
-        <p>素库不会删除任何文件；整理完可以在「整理记录」里整批撤销。</p>
+        <p>文枢不会删除任何文件；整理完可以在「整理记录」里整批撤销。</p>
       </>
     ), '确认执行');
     if (!ok) return;

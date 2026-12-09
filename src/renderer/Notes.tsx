@@ -142,7 +142,7 @@ export function NoteEditor({ projectId, onSelect, onChanged }: { projectId: numb
         <button className="btn btn-xs" title="编号" onClick={() => linePrefix('1. ')}>1. 编号</button>
         <button className="btn btn-xs" title="待办" onClick={() => linePrefix('- [ ] ')} data-testid="note-todo">☐ 待办</button>
         <button className="btn btn-xs" title="引用" onClick={() => linePrefix('> ')}>“ 引用</button>
-        <button className="btn btn-xs" title="引用素库里的文件（也可以直接输入 @）" onClick={() => { insertAt('@'); setTimeout(() => ta.current && void findMention(ta.current.value, ta.current.selectionStart), 0); }} data-testid="note-mention">@ 文件</button>
+        <button className="btn btn-xs" title="引用文枢里的文件（也可以直接输入 @）" onClick={() => { insertAt('@'); setTimeout(() => ta.current && void findMention(ta.current.value, ta.current.selectionStart), 0); }} data-testid="note-mention">@ 文件</button>
         <span className="spacer" />
         {todos.open + todos.done > 0 && <span className="pill">待办 {todos.done}/{todos.open + todos.done}</span>}
         <span className="muted small" data-testid="note-status">{dirty ? '保存中…' : savedAt ? `已保存 ${fmtDate(savedAt, true)}` : ''}</span>
@@ -159,7 +159,7 @@ export function NoteEditor({ projectId, onSelect, onChanged }: { projectId: numb
               ref={ta}
               className="note-textarea"
               value={body}
-              placeholder={'# 项目要点\n- [ ] 待办事项\n输入 @ 引用素库里的文件，比如合同、报价单、视频'}
+              placeholder={'# 项目要点\n- [ ] 待办事项\n输入 @ 引用文枢里的文件，比如合同、报价单、视频'}
               onChange={(e) => {
                 change(e.target.value);
                 void findMention(e.target.value, e.target.selectionStart);
@@ -206,7 +206,7 @@ export function NoteView({ body, live, onChip, onToggle }: { body: string; live:
     if (x.t === 'file') {
       const f = live.get(x.id);
       return (
-        <button key={i} className={`mention ${f ? '' : 'gone'}`} title={f ? f.path : '这个文件已不在素库里'} onClick={(e) => onChip(e, x.id, x.name)} data-testid="mention-chip">
+        <button key={i} className={`mention ${f ? '' : 'gone'}`} title={f ? f.path : '这个文件已不在文枢里'} onClick={(e) => onChip(e, x.id, x.name)} data-testid="mention-chip">
           <Icon name="file" size={12} />{f?.name ?? x.name}
         </button>
       );

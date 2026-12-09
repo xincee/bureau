@@ -1,6 +1,6 @@
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { PDFDocument, rgb } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream, rgb } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { nextStampedPath, parsePngDataUrl, stampPdfBytes } from '../src/core/stamp';
 
@@ -111,5 +111,79 @@ describe('offline PDF e-seal stamping engine', () => {
     const taken = new Set([path.join(dir, '形式发票-PI2026-已盖章.pdf')]);
     const second = nextStampedPath(dir, '形式发票-PI2026-已盖章.pdf', '.pdf', (p) => taken.has(p));
     expect(path.basename(second)).toBe('形式发票-PI2026-已盖章-2.pdf');
+  });
+
+  it('draws optional ASCII dateStamp below the seal and embeds Helvetica-Bold lazily', async () => {
+    const srcPdf = await makePdf(1);
+    const pngBytes = makeRedSealPng(48);
+
+    const withoutDate = await stampPdfBytes(srcPdf, pngBytes, [
+      { pageIndex: 0, xRatio: 0.76, yRatio: 0.8, widthMm: 42 },
+    ]);
+    const withDate = await stampPdfBytes(srcPdf, pngBytes, [
+      { pageIndex: 0, xRatio: 0.76, yRatio: 0.8, widthMm: 42, dateStamp: '2026-12-09' },
+    ]);
+
+    expect(withDate.stampedPages).toEqual([1]);
+    expect(Buffer.from(withDate.bytes.slice(0, 5)).toString('ascii')).toBe('%PDF-');
+    expect(withDate.bytes.length).toBeGreaterThan(withoutDate.bytes.length);
+
+    const hasHelveticaBold = async (pdfBytes: Uint8Array) => {
+      const doc = await PDFDocument.load(pdfBytes);
+      for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+        if (obj?.toString().includes('/Helvetica-Bold')) return true;
+      }
+      return false;
+    };
+
+    expect(await hasHelveticaBold(withoutDate.bytes)).toBe(false);
+    expect(await hasHelveticaBold(withDate.bytes)).toBe(true);
+
+    const reloaded = await PDFDocument.load(withDate.bytes);
+    const streams = [...reloaded.context.enumerateIndirectObjects()]
+      .filter(([, obj]) => obj instanceof PDFRawStream)
+      .map(([, obj]) => Buffer.from(decodePDFRawStream(obj as PDFRawStream).decode()).toString('latin1'))
+      .join('\n');
+    const hexDate = Buffer.from('2026-12-09', 'ascii').toString('hex').toUpperCase();
+    expect(streams.includes('2026-12-09') || streams.toUpperCase().includes(hexDate)).toBe(true);
+  });
+
+  it('supports rotated placements combined with dateStamp', async () => {
+    const srcPdf = await makePdf(2);
+    const pngBytes = makeRedSealPng(48);
+
+    const res = await stampPdfBytes(srcPdf, pngBytes, [
+      { pageIndex: 0, xRatio: 0.72, yRatio: 0.78, widthMm: 42, rotationDeg: -18, opacity: 0.88, dateStamp: '2026-12-09' },
+      { pageIndex: 1, xRatio: 0.5, yRatio: 0.5, widthMm: 50, rotationDeg: 25, opacity: 0.95, dateStamp: '2026-12-10' },
+    ]);
+
+    expect(res.pageCount).toBe(2);
+    expect(res.stampedPages).toEqual([1, 2]);
+    const reloaded = await PDFDocument.load(res.bytes);
+    expect(reloaded.getPageCount()).toBe(2);
+    const page0Fonts = reloaded.getPage(0).node.Resources()?.lookup(PDFName.of('Font'));
+    expect(page0Fonts).toBeDefined();
+  });
+
+  it('safely strips Chinese and non-ASCII characters from dateStamp without throwing', async () => {
+    const srcPdf = await makePdf(1);
+    const pngBytes = makeRedSealPng(32);
+
+    const mixed = await stampPdfBytes(srcPdf, pngBytes, [
+      { pageIndex: 0, xRatio: 0.7, yRatio: 0.8, widthMm: 42, dateStamp: '2026-12-09 盖章日期超长中文测试1234567890' },
+    ]);
+    expect(mixed.stampedPages).toEqual([1]);
+
+    const pureNonAscii = await stampPdfBytes(srcPdf, pngBytes, [
+      { pageIndex: 0, xRatio: 0.5, yRatio: 0.5, widthMm: 42, dateStamp: '二零二六年十二月九日' },
+    ]);
+    expect(pureNonAscii.stampedPages).toEqual([1]);
+
+    const reloaded = await PDFDocument.load(pureNonAscii.bytes);
+    let hasBold = false;
+    for (const [, obj] of reloaded.context.enumerateIndirectObjects()) {
+      if (obj?.toString().includes('/Helvetica-Bold')) hasBold = true;
+    }
+    expect(hasBold).toBe(false);
   });
 });

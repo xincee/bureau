@@ -127,7 +127,7 @@ try {
   const pgText = await page.getByTestId('seal-page-indicator').innerText();
   check('盖章工作台：pdf.js 成功渲染多页合同 PDF', pgText.includes('3 页'), pgText);
 
-  // Place stamp on page 1 by clicking canvas paper, flip to page 3 and place 2nd stamp
+  // Place stamp on page 1 by clicking canvas paper, flip to page 3, enable date stamp + preset placement
   const paper = page.getByTestId('seal-studio-paper');
   const box = await paper.boundingBox();
   await page.mouse.click(box.x + box.width * 0.72, box.y + box.height * 0.78);
@@ -135,7 +135,10 @@ try {
   await page.getByTestId('seal-page-next').click();
   await page.getByTestId('seal-page-next').click();
   await page.waitForFunction(() => document.querySelector('[data-testid="seal-page-indicator"]')?.textContent?.includes('第 3 / 3 页'));
-  await page.getByTestId('seal-add-stamp').click();
+  await page.getByTestId('seal-date-toggle').check();
+  await page.getByTestId('seal-preset-br').click();
+  const hasDateOverlay = (await page.getByTestId('seal-date-overlay').count()) >= 1;
+  check('盖章工作台：开启印章下方日期 + 一键右下角落款定位预览正常', hasDateOverlay);
   await page.getByTestId('seal-studio-crosspage').check();
 
   // Fill audit form & test wrong PIN guard first
@@ -174,18 +177,35 @@ try {
   const linkTxt = await sealLogRow.getByTestId('seal-log-file-link').innerText();
   check('用印台账闭环：流水记录自动挂载已盖章副本原件可点击定位', linkTxt === '出口购销合同-draft-已盖章.pdf');
 
-  // Verify ledger copy & capture 3-theme screenshots of 公章与用印
+  // Verify per-seal filter, CSV export (BOM + escaping) & Markdown ledger copy
+  await page.getByTestId('admin-seal-new').click();
+  await page.getByTestId('item-code-input').fill('GZ-02');
+  await page.getByTestId('item-name-input').fill('合同专用章');
+  await page.getByTestId('admin-item-save').click();
+  await page.getByTestId('admin-seal-card').filter({ hasText: '合同专用章' }).waitFor({ timeout: 5000 });
+  const secondOptVal = await page.locator('[data-testid="admin-seal-filter"] option').filter({ hasText: '合同专用章' }).getAttribute('value');
+  await page.getByTestId('admin-seal-filter').selectOption(secondOptVal);
+  await page.waitForTimeout(150);
+  const filteredEmptyCount = await page.getByTestId('admin-seal-log-row').count();
+  await page.getByTestId('admin-seal-filter').selectOption('0');
+  await page.waitForTimeout(150);
+  const allSealLogCount = await page.getByTestId('admin-seal-log-row').count();
+  check('按印章筛选流水：未用印印章筛选为 0 条、切回全部恢复显示', filteredEmptyCount === 0 && allSealLogCount >= 2, `0 vs ${allSealLogCount}`);
+
   await page.getByTestId('admin-seal-ledger-copy').click();
   const clip = await page.evaluate(() => navigator.clipboard?.readText?.().catch(() => ''));
   const ledgerViaApi = await page.evaluate(() => window.suku.call('adminExportSealLedger'));
   check('《用印台账》Markdown 导出包含双模式用印与对方单位', ledgerViaApi.includes('软件盖章') && ledgerViaApi.includes('在柜用印') && ledgerViaApi.includes('KS ROCK LLC'), clip ? 'clipboard ok' : 'api ok');
+
+  const sealCsv = await page.evaluate(() => window.suku.call('adminExportSealLedgerCsv'));
+  check('用印台账 Excel CSV 导出含 UTF-8 BOM 与完整审计列', typeof sealCsv === 'string' && sealCsv.startsWith('\uFEFF') && sealCsv.includes('KS ROCK LLC') && sealCsv.includes('文枢贸易公章'));
 
   await page.getByTestId('detail-close').click().catch(() => undefined);
   await page.evaluate(() => document.querySelector('.toasts')?.style.setProperty('visibility', 'hidden'));
   for (const [themeId, label] of THEMES) {
     await setThemeAttr(page, themeId);
     await page.waitForTimeout(180);
-    await page.screenshot({ path: path.join(shotsDir, `seals-v0.4.6-${label}.png`) });
+    await page.screenshot({ path: path.join(shotsDir, `seals-v0.4.7-${label}.png`) });
   }
   await setThemeAttr(page, 'standard');
 } finally {

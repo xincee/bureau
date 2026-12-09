@@ -121,7 +121,7 @@ export async function processSealImage(
 export async function compositeImageWithStamps(
   imgSrc: string,
   sealDataUrl: string,
-  placements: { xRatio: number; yRatio: number; widthMm: number; rotationDeg?: number; opacity?: number }[],
+  placements: { xRatio: number; yRatio: number; widthMm: number; rotationDeg?: number; opacity?: number; dateStamp?: string }[],
   nominalWidthMm = 210,
 ): Promise<string> {
   if (!placements.length) throw new Error('请至少在图片上放置一枚印章');
@@ -146,6 +146,15 @@ export async function compositeImageWithStamps(
     ctx.translate(cx, cy);
     ctx.rotate(rad);
     ctx.drawImage(sealImg, -sw / 2, -sh / 2, sw, sh);
+    const cleanDate = String(pl.dateStamp ?? '').replace(/[^\x20-\x7E]/g, '').trim().slice(0, 24);
+    if (cleanDate) {
+      const fontPx = Math.max(12, Math.round(sw * 0.11));
+      ctx.font = `700 ${fontPx}px Arial, Helvetica, sans-serif`;
+      ctx.fillStyle = 'hsl(0, 73%, 45%)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(cleanDate, 0, sh / 2 + sw * 0.04);
+    }
     ctx.restore();
   }
   return c.toDataURL('image/png');

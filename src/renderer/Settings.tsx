@@ -313,11 +313,12 @@ function BackupTab({ state, onChanged }: { state: AppState; onChanged: () => voi
 function AboutTab({ state }: { state: AppState }) {
   return (
     <div>
-      <h3>文枢 · Bureau v{state.version} <span className="muted small">（原名 素库）</span></h3>
+      <h3>文枢 · Bureau v{state.version}</h3>
       <p>v0.1：关联文件夹与索引、收件箱与自动分类、标签、自定义字段、搜索筛选与智能文件夹、缩略图墙与视频悬停预览、版本组、托管文件夹自动整理（预览 / 执行 / 整批撤销）、查重、备份恢复。</p>
       <p>v0.2：首页看板、到期提醒（Windows 通知）、自动规则、快速整理模式、文档文字搜索与 OCR、标签层级与别名、「未整理完」清单、密码保险箱（KeePass 格式）、社媒素材看板与发布日历、空格键快速预览、被占用文件提示占用程序。</p>
       <p>v0.4：知识库（一问一答 + 出处文件、类型和归属、出处变化时提示「可能过期」）、不用 AI 也能用的问答、可选的 AI 模型（默认关闭：AI 起草、AI 回答，都必须带出处）、导出岗位手册（Word / Markdown）、画布看板与双色语义连线。</p>
       <p>v0.4.6：更名「文枢 · Bureau」；行政台账支持公章软件内视觉盖章（PDF / 图片、多页自动骑缝章、白底红章一键抠图、自动归档版本组并记入用印流水）、盘点/报损核销与展会批量借还。</p>
+      <p>v0.4.7：支持从电脑直接选 PDF / 图片并盖章、印章下方可选红色日期、用印台账按印章筛选、用印与物料导出 Excel CSV、证照/资产到期提醒及首页行政公章汇总卡。</p>
       <h3>后续版本计划</h3>
       <ul className="v02">
         <li><Icon name="dup" size={14} /> 相似视频查重（画面相似，不只是同一个文件）</li>
@@ -591,7 +592,7 @@ function GeneralTab({ state, onChanged }: { state: AppState; onChanged: () => vo
       </p>
 
       <h3 style={{ marginTop: 18 }}>到期提醒</h3>
-      <label className="form-row checkbox"><input type="checkbox" checked={c.notifyReminders !== false} onChange={(e) => void set({ notifyReminders: e.target.checked })} /> 弹出 Windows 通知（打开素库时、每天一次、以及进入 30 / 7 / 1 天提醒期时）</label>
+      <label className="form-row checkbox"><input type="checkbox" checked={c.notifyReminders !== false} onChange={(e) => void set({ notifyReminders: e.target.checked })} /> 弹出 Windows 通知（打开文枢时、每天一次、以及进入 30 / 7 / 1 天提醒期时）</label>
       <p className="muted small">Windows 需要开始菜单里有文枢的快捷方式才会显示通知，第一次提醒时会自动建一个（只是快捷方式）。如果没看到通知，检查 Windows 设置 → 系统 → 通知 里是否打开。</p>
       <div className="row gap"><button className="btn btn-sm" onClick={() => attempt(async () => { const n = await api.dailyCheck(true); toast(n ? `有 ${n} 项提醒` : '现在没有需要提醒的事项', 'info'); })}>现在检查一次</button></div>
       <h3 style={{ marginTop: 18 }}>密码保险箱</h3>

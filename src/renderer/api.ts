@@ -115,6 +115,7 @@ export interface Dashboard {
   rules: number;
   projects: ProjectRec[];
   kb: KbCounts;
+  admin: AdminSummary;
 }
 
 export interface AppState {
@@ -384,7 +385,11 @@ export const api = {
   adminBatchCheckout: (input: BatchCheckoutInput) => call<{ batchId: string; logs: AdminLog[] }>('adminBatchCheckout', input),
   adminBatchReturn: (input: BatchReturnInput) => call<{ returnedCount: number }>('adminBatchReturn', input),
   adminExportSealLedger: (opts: { itemId?: number } = {}) => call<string>('adminExportSealLedger', opts),
+  adminExportSealLedgerCsv: (opts: { itemId?: number } = {}) => call<string>('adminExportSealLedgerCsv', opts),
+  adminExportItemsCsv: () => call<string>('adminExportItemsCsv'),
+  adminSaveCsv: (kind: 'seals' | 'items', opts: { itemId?: number } = {}) => call<{ file: string; rows: number } | null>('adminSaveCsv', kind, opts),
   adminPickImageFile: () => call<{ name: string; dataUrl: string } | null>('adminPickImageFile'),
+  adminPickStampFile: () => call<FileRow | null>('adminPickStampFile'),
   adminApplySeal: (input: {
     sealItemId: number;
     sourceFileId: number;

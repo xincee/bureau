@@ -113,7 +113,7 @@ function SourceCard({ s, n, flash, act, onUseLatest }: { s: KbSource; n: number;
       <div className="kb-src-main">
         <div className="kb-src-head">
           {s.fileId !== null ? (
-            <button className="kb-src-file" onClick={() => act.openFile(s.fileId!, s.fileName)} title="在素库里找到这个文件" data-testid="kb-source-open"><Icon name="file" size={13} /> {s.fileName}</button>
+            <button className="kb-src-file" onClick={() => act.openFile(s.fileId!, s.fileName)} title="在文枢里找到这个文件" data-testid="kb-source-open"><Icon name="file" size={13} /> {s.fileName}</button>
           ) : (
             <span className="kb-src-file gone"><Icon name="file" size={13} /> {s.fileName || '（未知文件）'}</span>
           )}
@@ -350,7 +350,7 @@ function AiOff({ what, act }: { what: string; act: KbActions }) {
   return (
     <div className="kb-ai off" data-testid="kb-ai-off">
       <Icon name="wand" size={14} /> {what}：<b>未开启</b>
-      <span className="muted">　素库默认不联网、不用 AI。想用的话先在设置里填好模型地址。</span>
+      <span className="muted">　文枢默认不联网、不用 AI。想用的话先在设置里填好模型地址。</span>
       <button className="link" onClick={act.settings} data-testid="kb-ai-settings">去设置 → AI 模型</button>
     </div>
   );
@@ -473,7 +473,7 @@ function DraftsTab({ state, drafts, act, onChanged }: { state: AppState; drafts:
   return (
     <div className="kb-drafts" data-testid="kb-drafts">
       <div className="notice">
-        AI 起草的条目先放在这里，<b>你确认之后才进知识库</b>。每个要点后面的编号对应它引用的原文——没有原文依据的要点，素库在收下草稿前就已经丢掉了。
+        AI 起草的条目先放在这里，<b>你确认之后才进知识库</b>。每个要点后面的编号对应它引用的原文——没有原文依据的要点，文枢在收下草稿前就已经丢掉了。
       </div>
       {!state.ai.ready && <AiOff what="AI 起草" act={act} />}
       {drafts.length === 0 && <div className="empty-state"><p>没有待确认的草稿。{state.ai.ready ? '点右上角「AI 起草」，选一个文件夹或类别试试。' : ''}</p></div>}
@@ -746,7 +746,7 @@ export function AiDraftModal({ init, state, onClose, onDone, onSettings }: { ini
       {!ready ? (
         <div data-testid="kb-draft-off">
           <div className="kb-ai off"><Icon name="wand" size={14} /> AI 起草：<b>未开启</b></div>
-          <p className="kb-p">素库默认不联网、不用 AI。打开之后，AI 起草会把你选的文件里提取出的文字发给你填写的模型地址，让它整理成一问一答的草稿；草稿要你确认才进知识库。</p>
+          <p className="kb-p">文枢默认不联网、不用 AI。打开之后，AI 起草会把你选的文件里提取出的文字发给你填写的模型地址，让它整理成一问一答的草稿；草稿要你确认才进知识库。</p>
           <button className="btn btn-primary" onClick={onSettings} data-testid="kb-draft-settings">去设置 → AI 模型</button>
         </div>
       ) : result ? (

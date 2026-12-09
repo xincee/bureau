@@ -29,7 +29,7 @@ export function RemindersView({ dataVersion, onSelect, onChanged }: { dataVersio
       <div className="row between center">
         <div>
           <h2>到期提醒</h2>
-          <p className="muted">日期字段（如「到期日」）设了提醒天数后，文件填了日期就会自动出现在这里；也可以手动加。到期前按设定的天数（如 30 / 7 / 1 天）弹 Windows 通知，打开素库时和每天也会提醒一次。</p>
+          <p className="muted">日期字段（如「到期日」）设了提醒天数后，文件填了日期就会自动出现在这里；也可以手动加。到期前按设定的天数（如 30 / 7 / 1 天）弹 Windows 通知，打开文枢时和每天也会提醒一次。</p>
         </div>
         <button className="btn btn-primary" onClick={() => setAdding(true)} data-testid="reminder-add"><Icon name="plus" size={14} /> 手动加提醒</button>
       </div>

@@ -357,6 +357,9 @@ export function ItemModal({
           <input className="input" value={it.unitPrice ?? ''} onChange={(e) => setIt({ ...it, unitPrice: e.target.value })} placeholder="如 ¥18/本 · MOQ 500" data-testid="item-price-input" />
         </label>
       </div>
+      <label className="form-row"><span>到期 / 年检 / 复审日（营业执照/车检/灭火器）</span>
+        <input className="input" type="date" value={it.expireDate ?? ''} onChange={(e) => setIt({ ...it, expireDate: e.target.value })} data-testid="item-expire-date" />
+      </label>
 
       {isSealCat && (
         <div className="v5-seal-config-box">

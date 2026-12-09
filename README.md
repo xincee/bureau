@@ -1,4 +1,4 @@
-# 文枢 · Bureau（原名 素库 / formerly Suku）
+# 文枢 · Bureau
 
 **本地优先的个人文件管家、可溯源个人知识库、AI 双色语义看板与公章行政工作台**  
 **Local-first Desktop File Workbench, Grounded KB, AI Semantic Canvas & E-Seal Admin Registry**
@@ -10,7 +10,7 @@
 <a id="中文简介"></a>
 ## 中文简介
 
-**文枢 · Bureau**（原名 素库）是一款基于 Electron + React + TypeScript + SQLite 构建的本地优先 Windows 桌面应用。它把“混乱文件夹的智能梳理”、“带原文出处的个人知识库”、“激发洞察的双色语义看板”与“轻量化行政资产及公章用印台账”融为一体——所有索引、印章底图与知识资产默认保存在本机，支持直接接入本机 **Ollama** 多模态视觉模型（如 `qwen2.5vl:7b`）全离线运行。
+**文枢 · Bureau** 是一款基于 Electron + React + TypeScript + SQLite 构建的本地优先 Windows 桌面应用。它把“混乱文件夹的智能梳理”、“带原文出处的个人知识库”、“激发洞察的双色语义看板”与“轻量化行政资产及公章用印台账”融为一体——所有索引、印章底图与知识资产默认保存在本机，支持直接接入本机 **Ollama** 多模态视觉模型（如 `qwen2.5vl:7b`）全离线运行。
 
 ### 核心特性
 
@@ -33,10 +33,10 @@
    - **金橙「多点汇流线」**：选取 3 张及以上卡片，用金色汇流曲线聚合为一张**综合洞察卡**，支持**衍生卡继续作为源节点递归综合**，以及**一键升格进知识库**带齐完整上游证据链。
    - **发现隐藏关联 & 批量摘取整合**：AI 扫描画布用虚线推荐潜在关联与聚簇；批量摘取看板要点时自动与已有知识库比对为 **新建 / 合并补充 / 口径冲突对照**。
 
-5. **公章软件盖章与行政台账（v0.4.6 新增）**
-   - **软件内视觉盖章工作台**：支持为 `PDF` 合同/报价单/PI 及图片在线拖拽放章、设置毫米尺寸/角度/浓淡，多页 PDF 一键加盖右侧**【骑缝章】**；内置**白底红章自动抠图**与可选**用印口令保护**。导出不破坏原文字排版、不覆盖原文件的 `-已盖章` 副本并自动归入同文件版本组。（注：视觉电子章不含第三方 CA 司法数字签名。）
-   - **公章与用印双模式台账**：同时记录「软件盖章」「在柜用印」「外带借出/归还」，每笔流水直接绑定留档扫描件/审批图，一键导出《用印台账》Markdown。
-   - **物料盘点、展会打包借还与达人寄样**：支持供应商与参考单价记录、展会多件「批量打包借出 / 整批核对归还」、报损/现场赠出 `adjust` 平账、外部收件方与快递单号隔离登记。
+5. **公章软件盖章与行政台账（v0.4.7 增强）**
+   - **软件内视觉盖章工作台**：支持从**文枢库或电脑直接选择** `PDF` 合同/报价单/PI 及图片在线拖拽放章、设置毫米尺寸/角度/浓淡，印章下方支持**可选红色日期**，多页 PDF 一键加盖右侧**【骑缝章】**；内置**白底红章自动抠图**与可选**用印口令保护**。导出不破坏原文字排版、不覆盖原文件的 `-已盖章` 副本并自动归入同文件版本组。（注：视觉电子章不含第三方 CA 司法数字签名。）
+   - **公章、证照到期与用印双模式台账**：同时记录「软件盖章」「在柜用印」「外带借出/归还」，每笔流水直接绑定留档扫描件/审批图；支持按印章筛选流水，一键导出《用印台账》Markdown 与 **Excel CSV**。证照/资产支持到期/年检日自动进入「到期提醒」，首页新增**行政公章汇总卡**一键直达待关注事项。
+   - **物料盘点、展会打包借还与达人寄样**：支持供应商与参考单价记录、展会多件「批量打包借出 / 整批核对归还」、报损/现场赠出 `adjust` 平账、外部收件方与快递单号隔离登记，以及物料台账一键导出 **Excel CSV**。
    - **工作手机号 → 社媒账号矩阵 & 交接清单**：每张手机卡下挂载跨平台社媒账号、所属品牌、保险箱索引与「社媒素材」排期联动；一键生成按人汇总的 Markdown 离职/调岗交接清单。
 
 6. **日常入口与三套主题**
@@ -44,7 +44,7 @@
 
 ### 快速开始（Windows）
 
-- **直接运行便携版**：前往 [**Releases**](../../releases) 下载最新 `文枢-v0.4.6-win-x64.zip`，解压后双击 `文枢.exe` 即可使用（从旧版「素库」升级会自动兼容沿用原有数据与配置）。
+- **直接运行便携版**：前往 [**Releases**](../../releases) 下载最新 `文枢-v0.4.7-win-x64.zip`，解压后双击 `文枢.exe` 即可使用。
 - **开启全离线视觉 AI（可选）**：安装 [Ollama](https://ollama.com/) 并执行 `ollama pull qwen2.5vl:7b`，然后在文枢右上角 **设置 → AI 模型 → Ollama 视觉版 (qwen2.5vl:7b) → 检测本机模型 → 保存并开启**。
 
 ---
@@ -52,7 +52,7 @@
 <a id="english"></a>
 ## English
 
-**WenShu · Bureau** (formerly **Suku / 素库**) is a local-first Windows desktop workspace (Electron + React + TypeScript + SQLite) uniting **safe folder indexing & organization**, a **source-grounded personal KB**, an **AI dual-color semantic canvas**, and an **offline e-seal stamping & administrative registry**. Everything stays locally on your machine with native offline support for **Ollama** vision-language models (such as `qwen2.5vl:7b`).
+**WenShu · Bureau** is a local-first Windows desktop workspace (Electron + React + TypeScript + SQLite) uniting **safe folder indexing & organization**, a **source-grounded personal KB**, an **AI dual-color semantic canvas**, and an **offline e-seal stamping & administrative registry**. Everything stays locally on your machine with native offline support for **Ollama** vision-language models (such as `qwen2.5vl:7b`).
 
 ### Key Capabilities
 
@@ -60,14 +60,14 @@
 - **Local Multimodal File Analysis**: Offline image/document classification, tag extraction, and smart filing queue via Ollama or any OpenAI-compatible endpoint.
 - **Grounded Personal Knowledge Base**: Citation-linked Q&A, snippet-level file provenance, and automatic staleness alerts when source documents change.
 - **Freeform Canvas & Dual-Color Semantic Links**: Cyan pairwise relation analysis cards, amber-gold multi-node synthesis hubs with recursive linking, AI link discovery, and batch harvest into KB (**Create / Merge / Conflict**).
-- **Offline Visual E-Seal Stamping & Admin Registry (`v0.4.6`)**:
-  - Interactive PDF & image visual stamp placement with millimeter sizing, rotation/opacity controls, multi-page right-edge **cross-page seam stamping (骑缝章)**, built-in white-paper red-seal PNG cutout, and optional PIN protection—preserving original files, creating suffixed version-grouped copies, and logging every impression with linked evidence files. *(Visual e-seal only; does not replace CA-certified legal digital signatures.)*
-  - Full supplies stocktake (`adjust` / loss write-off), batch event kit checkout/return, supplier/MOQ metadata, external influencer sample tracking (`counterparty` & `trackingNo`), phone SIM → multi-account social matrix, and per-person handover checklists.
+- **Offline Visual E-Seal Stamping & Admin Registry (`v0.4.7`)**:
+  - Interactive PDF & image visual stamp placement (picking files from the library or directly from your PC) with millimeter sizing, optional **red stamp date** below the seal, rotation/opacity controls, multi-page right-edge **cross-page seam stamping (骑缝章)**, built-in white-paper red-seal PNG cutout, and optional PIN protection—preserving original files, creating suffixed version-grouped copies, and logging every impression with linked evidence files. *(Visual e-seal only; does not replace CA-certified legal digital signatures.)*
+  - Seal-filtered ledger & supplies stocktake (`adjust` / loss write-off), batch event kit checkout/return, supplier/MOQ metadata, external influencer sample tracking (`counterparty` & `trackingNo`), **Excel-ready CSV export** for seal & supplies ledgers, **certificate/asset expiry reminders**, **Home admin & seal summary card**, phone SIM → multi-account social matrix, and per-person handover checklists.
 - **Daily Workbench & 3 Switchable Themes**: Global quick-search (`Alt+Space`), system tray, Explorer context menu, Daily Work Log, 10-minute Onboarding Wizard, and three themes (`Standard`, `EVA Dark`, `EVA Light`).
 
 ### Quick Start
 
-1. **Portable Windows Build**: Download `文枢-v0.4.6-win-x64.zip` from [**Releases**](../../releases), extract it, and run `文枢.exe`.
+1. **Portable Windows Build**: Download `文枢-v0.4.7-win-x64.zip` from [**Releases**](../../releases), extract it, and run `文枢.exe`.
 2. **Offline Local AI (Optional)**: Install [Ollama](https://ollama.com/), run `ollama pull qwen2.5vl:7b`, and configure it under **Settings → AI Model**.
 3. **Build from Source (Node.js 20+)**:
 

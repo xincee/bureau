@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { PDFDocument, clip, degrees, endPath, popGraphicsState, pushGraphicsState, rectangle } from 'pdf-lib';
+import { PDFDocument, type PDFFont, StandardFonts, clip, degrees, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb } from 'pdf-lib';
 
 /** 1 millimeter in PDF points (72 points per inch). */
 export const MM_TO_PT = 72 / 25.4;
@@ -17,6 +17,8 @@ export interface StampPlacement {
   rotationDeg?: number;
   /** Stamp ink opacity (0.15..1, defaults to 0.92). */
   opacity?: number;
+  /** Optional ASCII date string printed centered below the seal (e.g. '2026-12-09'). */
+  dateStamp?: string;
 }
 
 export interface CrossPageStampOption {
@@ -97,6 +99,7 @@ export async function stampPdfBytes(
   const img = await doc.embedPng(sealPngBytes);
   const aspect = img.height > 0 && img.width > 0 ? img.height / img.width : 1;
   const pageSet = new Set<number>();
+  let dateFont: PDFFont | null = null;
 
   for (const pl of placements) {
     if (!Number.isInteger(pl.pageIndex) || pl.pageIndex < 0 || pl.pageIndex >= pages.length) {
@@ -127,6 +130,27 @@ export async function stampPdfBytes(
       rotate: degrees(pdfRotDeg),
       opacity,
     });
+
+    const cleanDate = String(pl.dateStamp ?? '').replace(/[^\x20-\x7E]/g, '').trim().slice(0, 24);
+    if (cleanDate) {
+      if (!dateFont) dateFont = await doc.embedFont(StandardFonts.HelveticaBold);
+      const fontSize = clamp(wPt * 0.11, 7, 13);
+      const tw = dateFont.widthOfTextAtSize(cleanDate, fontSize);
+      const lx = -tw / 2;
+      const ly = -hPt / 2 - fontSize * 1.15;
+      const tx = cx + lx * Math.cos(rad) - ly * Math.sin(rad);
+      const ty = cy + lx * Math.sin(rad) + ly * Math.cos(rad);
+      page.drawText(cleanDate, {
+        x: tx,
+        y: ty,
+        size: fontSize,
+        font: dateFont,
+        color: rgb(0.78, 0.12, 0.12),
+        rotate: degrees(pdfRotDeg),
+        opacity,
+      });
+    }
+
     pageSet.add(pl.pageIndex + 1);
   }
 

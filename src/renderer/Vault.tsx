@@ -64,7 +64,7 @@ function VaultLocked({ st, onOpened }: { st: VaultStatus; onOpened: () => void }
     <div className="vault-lock">
       <div className="vault-icon"><Icon name="lock" size={34} /></div>
       <h2>{mode === 'open' ? '解锁密码库' : '新建密码库'}</h2>
-      <p className="muted">密码库是标准的 KeePass（.kdbx）文件，可以用 KeePassXC、KeePass 打开。素库不保存主密码，{mode === 'create' ? <b>主密码忘了就无法找回</b> : '闲置一段时间会自动锁定'}。</p>
+      <p className="muted">密码库是标准的 KeePass（.kdbx）文件，可以用 KeePassXC、KeePass 打开。文枢不保存主密码，{mode === 'create' ? <b>主密码忘了就无法找回</b> : '闲置一段时间会自动锁定'}。</p>
       <div className="form-row">
         <span>文件</span>
         <div className="row gap">

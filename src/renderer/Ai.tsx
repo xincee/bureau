@@ -72,7 +72,7 @@ export function AiPanel({ target, kinds, initialKind = 'ask', onSelect, onSummar
     return (
       <div className="ai-off" data-testid="ai-not-ready">
         <div className="muted">{!status.config.enabled ? '「问 AI」还没有打开。' : status.problem || '接口地址或模型还没填好。'}</div>
-        <div className="muted small">在 设置 → AI 模型 里填好接口地址（支持本地 Ollama / LM Studio 或云端服务）与模型并打开开关。没有开启时素库不会连接任何 AI 服务。</div>
+        <div className="muted small">在 设置 → AI 模型 里填好接口地址（支持本地 Ollama / LM Studio 或云端服务）与模型并打开开关。没有开启时文枢不会连接任何 AI 服务。</div>
         {onOpenSettings && <button className="btn btn-sm" onClick={onOpenSettings}>去设置</button>}
       </div>
     );

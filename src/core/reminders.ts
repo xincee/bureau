@@ -198,6 +198,30 @@ export function collectSources(store: Store): ReminderSource[] {
       note: String(r.carrier ?? ''),
     });
   }
+  // v0.4.7: certificate / asset expiry & annual inspection reminders on admin_items.
+  for (const r of store.all<Row>(
+    "SELECT id, code, name, category, custodian, location, expire_date, file_id, file_name FROM admin_items WHERE status <> 'retired' AND expire_date <> ''",
+  )) {
+    const due = String(r.expire_date);
+    const name = String(r.name ?? '');
+    const code = String(r.code ?? '').trim();
+    const cat = String(r.category ?? '').trim();
+    const custodian = String(r.custodian ?? '').trim();
+    const location = String(r.location ?? '').trim();
+    const note = [cat, custodian ? `保管人 ${custodian}` : '', location].filter(Boolean).join(' · ');
+    out.push({
+      key: `admin-item-expire:${r.id}:${due}`,
+      fileId: r.file_id === null || r.file_id === undefined ? null : Number(r.file_id),
+      fileName: String(r.file_name ?? ''),
+      fieldId: null,
+      fieldName: '证照/资产到期',
+      reminderId: null,
+      title: `证照/资产到期：${name}${code ? `（${code}）` : ''}`,
+      dueDate: due,
+      remindDays: [30, 7, 1],
+      note,
+    });
+  }
   return out;
 }
 

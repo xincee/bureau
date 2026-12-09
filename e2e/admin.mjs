@@ -170,6 +170,32 @@ try {
   await page.locator('.modal-foot .btn-primary').last().click();
   await page.waitForFunction(() => document.querySelector('[data-testid="admin-kpi-alerts"]')?.textContent?.includes('0 笔借出'));
   check('展会批量打包借出 & 整批核对归还闭环通过', true);
+
+  // 5. License / asset expire_date -> Reminders + Home Dashboard dash-admin + Excel CSV export
+  const dDue = new Date(Date.now() + 5 * 86400000);
+  const due5 = `${dDue.getFullYear()}-${String(dDue.getMonth() + 1).padStart(2, '0')}-${String(dDue.getDate()).padStart(2, '0')}`;
+  await page.getByTestId('admin-item-new').click();
+  await page.getByTestId('item-name-input').fill('营业执照正本年检');
+  await page.getByTestId('item-code-input').fill('ZZ-01');
+  await page.getByTestId('item-cat-select').selectOption('证件印章');
+  await page.getByTestId('item-expire-date').fill(due5);
+  await page.getByTestId('admin-item-save').click();
+  await page.getByTestId('admin-item-row').filter({ hasText: '营业执照正本年检' }).waitFor({ timeout: 5000 });
+
+  await page.getByTestId('nav-reminders').click();
+  await page.getByText(/证照\/资产到期：营业执照正本年检（ZZ-01）/).waitFor({ timeout: 5000 });
+  check('证照/资产到期日自动进入「到期提醒」', true);
+
+  await page.getByTestId('nav-home').click();
+  const dashAdmin = page.getByTestId('dash-admin');
+  await dashAdmin.waitFor({ timeout: 5000 });
+  const dashTxt = await dashAdmin.innerText();
+  check('首页「行政与公章」汇总卡显示即将到期预警且可点击直达台账', dashTxt.includes('即将到期 2') || dashTxt.includes('即将到期 1'), dashTxt.replace(/\s+/g, ' '));
+  await dashAdmin.click();
+  await page.getByTestId('admin-phones-pane').waitFor({ timeout: 5000 });
+
+  const itemsCsv = await page.evaluate(() => window.suku.call('adminExportItemsCsv'));
+  check('物料台账 Excel CSV 导出含 UTF-8 BOM 与到期日列', typeof itemsCsv === 'string' && itemsCsv.startsWith('\uFEFF') && itemsCsv.includes('营业执照正本年检') && itemsCsv.includes(due5));
 } finally {
   if (app) await app.close().catch(() => undefined);
 }

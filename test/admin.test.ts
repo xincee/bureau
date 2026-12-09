@@ -3,12 +3,13 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   adjustAdminItem, adminSummary, batchCheckoutAdminItems, batchReturnAdminLoans, buildPersonHandover,
-  checkoutAdminItem, deleteAdminItem, deleteAdminPhone, exportSealLedgerMarkdown,
-  listAdminItems, listAdminLogs, listAdminPeople, listAdminPhones, listSocialAccountSuggestions,
-  recordSealUsage, restockAdminItem, returnAdminLoan, saveAdminItem, saveAdminPhone, saveAdminSocialAccount,
+  checkoutAdminItem, csvCell, deleteAdminItem, deleteAdminPhone, exportAdminItemsCsv, exportSealLedgerCsv,
+  exportSealLedgerMarkdown, listAdminItems, listAdminLogs, listAdminPeople, listAdminPhones,
+  listSocialAccountSuggestions, recordSealUsage, restockAdminItem, returnAdminLoan, saveAdminItem,
+  saveAdminPhone, saveAdminSocialAccount,
 } from '../src/core/admin';
 import { savePublish } from '../src/core/publish';
-import { listReminders } from '../src/core/reminders';
+import { addDays, listReminders, ymd } from '../src/core/reminders';
 import { Store } from '../src/core/store';
 import { tmpDir, WASM } from './helpers';
 
@@ -81,7 +82,7 @@ describe('admin supplies check-out & phone/social registry', () => {
     expect(restocked.lowStock).toBe(false);
 
     expect(listAdminLogs(s, { itemId: cam.id }).length).toBe(3); // 1 checkout + 2 returns
-    expect(adminSummary(s)).toEqual({ itemCount: 2, lowStockCount: 0, openLoanCount: 0, phoneCount: 0, socialCount: 0, sealCount: 0, sealUsageCount: 0 });
+    expect(adminSummary(s)).toEqual({ itemCount: 2, lowStockCount: 0, openLoanCount: 0, phoneCount: 0, socialCount: 0, sealCount: 0, sealUsageCount: 0, expiringSoonCount: 0 });
     s.close();
   });
 
@@ -156,7 +157,7 @@ describe('admin supplies check-out & phone/social registry', () => {
     deleteAdminItem(s, dev.id);
     expect(listAdminPhones(s)[0].deviceItemId).toBeNull();
     deleteAdminPhone(s, phone.id);
-    expect(adminSummary(s)).toEqual({ itemCount: 0, lowStockCount: 0, openLoanCount: 0, phoneCount: 0, socialCount: 0, sealCount: 0, sealUsageCount: 0 });
+    expect(adminSummary(s)).toEqual({ itemCount: 0, lowStockCount: 0, openLoanCount: 0, phoneCount: 0, socialCount: 0, sealCount: 0, sealUsageCount: 0, expiringSoonCount: 0 });
     s.close();
   });
 
@@ -257,9 +258,82 @@ describe('admin supplies check-out & phone/social registry', () => {
     leg.close();
 
     const upgraded = await Store.open(upgDb, WASM);
-    const s2 = saveAdminItem(upgraded, { name: '升级后印章', category: '证件印章', sealImage: sealPng, supplier: '刻章厂' });
+    const s2 = saveAdminItem(upgraded, { name: '升级后印章', category: '证件印章', sealImage: sealPng, supplier: '刻章厂', expireDate: '2027-06-30' });
     expect(s2.sealImage).toBe(sealPng);
     expect(s2.supplier).toBe('刻章厂');
+    expect(s2.expireDate).toBe('2027-06-30');
     upgraded.close();
+  });
+
+  it('validates expireDate, computes expiringSoonCount, and exports UTF-8 BOM Excel CSVs with escaping & seal filtering', async () => {
+    const { s, fileId } = await makeStoreWithFile();
+    const todayStr = ymd();
+
+    // Rejects invalid expireDate formats
+    expect(() => saveAdminItem(s, { name: '营业执照', category: '证件印章', expireDate: '2026/12/31' })).toThrow('到期/年检日期格式应为 YYYY-MM-DD');
+    expect(() => saveAdminItem(s, { name: '营业执照', category: '证件印章', expireDate: '2026-13-01' })).toThrow('到期/年检日期格式应为 YYYY-MM-DD');
+
+    // Saves expireDate, preserves on partial update, and clears when explicitly set to ''
+    const lic = saveAdminItem(s, {
+      code: 'ZZ-01', name: '营业执照,正本', category: '证件印章', mode: 'reusable', unit: '份', totalQty: 1,
+      location: '保险柜"A1"', custodian: '王行政', expireDate: addDays(todayStr, 10), supplier: '工商局', unitPrice: '¥0', note: '第一行\n第二行',
+    });
+    expect(lic.expireDate).toBe(addDays(todayStr, 10));
+    const licOmitted = saveAdminItem(s, { id: lic.id, name: lic.name });
+    expect(licOmitted.expireDate).toBe(addDays(todayStr, 10));
+    saveAdminItem(s, { ...lic, custodian: '李行政' });
+
+    // Expired (<=30 days), boundary 30 days, >30 days, and retired items
+    saveAdminItem(s, { code: 'XF-01', name: '灭火器', category: '办公设备', expireDate: addDays(todayStr, -2) });
+    saveAdminItem(s, { code: 'CAR-01', name: '公车年检', category: '办公设备', expireDate: addDays(todayStr, 30) });
+    const far = saveAdminItem(s, { code: 'CAR-02', name: '备用车', category: '办公设备', expireDate: addDays(todayStr, 31) });
+    saveAdminItem(s, { code: 'OLD-01', name: '已报废旧章', category: '证件印章', status: 'retired', expireDate: addDays(todayStr, 5) });
+
+    expect(adminSummary(s).expiringSoonCount).toBe(3);
+
+    // Clearing expireDate drops expiringSoonCount
+    const cleared = saveAdminItem(s, { id: far.id, name: far.name, expireDate: '' });
+    expect(cleared.expireDate).toBe('');
+
+    // Checkout one unit to verify openLoanQty in items CSV
+    checkoutAdminItem(s, { itemId: lic.id, qty: 1, person: '外勤小张', purpose: '银行年审' });
+
+    // Items CSV check
+    const itemsCsv = exportAdminItemsCsv(s);
+    expect(itemsCsv.startsWith('\uFEFF编号,名称,分类,类型,规格,单位,在库数,总数,借出未还,预警线,存放位置,保管人,到期/年检日,供应商,参考单价,状态,备注\n')).toBe(true);
+    expect(itemsCsv).toContain('"营业执照,正本"');
+    expect(itemsCsv).toContain('"保险柜""A1"""');
+    expect(itemsCsv).toContain('"第一行\n第二行"');
+    expect(itemsCsv).toContain(`ZZ-01,"营业执照,正本",证件印章,可借还,,份,0,1,1,0,"保险柜""A1""",李行政,${addDays(todayStr, 10)},工商局,¥0,正常,"第一行\n第二行"`);
+    expect(itemsCsv).toContain(`OLD-01,已报废旧章,证件印章,可借还,,件,1,1,0,0,,,${addDays(todayStr, 5)},,,已报废,`);
+
+    // csvCell escaping directly
+    expect(csvCell('a,b')).toBe('"a,b"');
+    expect(csvCell('a"b')).toBe('"a""b"');
+    expect(csvCell('a\r\nb')).toBe('"a\r\nb"');
+    expect(csvCell('plain')).toBe('plain');
+
+    // Seal ledger CSV with two seals & itemId filter
+    const seal1 = saveAdminItem(s, { code: 'YZ-01', name: '公司公章', category: '证件印章', mode: 'reusable', unit: '枚', totalQty: 1 });
+    const seal2 = saveAdminItem(s, { code: 'YZ-02', name: '财务专用章', category: '证件印章', mode: 'reusable', unit: '枚', totalQty: 1 });
+    recordSealUsage(s, {
+      itemId: seal1.id, mode: 'cabinet', person: '张三', department: '销售部',
+      counterparty: 'A,B贸易"公司"', purpose: '合同用印', approver: '李总', copies: 2, crossPage: true,
+      fileId, note: '加急\n留档',
+    });
+    recordSealUsage(s, {
+      itemId: seal2.id, mode: 'digital', person: '李四', counterparty: '银行', purpose: '回单盖章', copies: 1, crossPage: false,
+    });
+
+    const allSealCsv = exportSealLedgerCsv(s);
+    expect(allSealCsv.startsWith('\uFEFF时间,印章/证照,方式,申请人,部门,对方单位,事由,批准人,份数,含骑缝,留档文件,备注\n')).toBe(true);
+    expect(allSealCsv).toContain('公司公章,在柜用印,张三,销售部,"A,B贸易""公司""",合同用印,李总,2,是,购机合同与SIM实名.pdf,"加急\n留档"');
+    expect(allSealCsv).toContain('财务专用章,软件盖章,李四,,银行,回单盖章,,1,否,,');
+
+    const onlySeal2Csv = exportSealLedgerCsv(s, { itemId: seal2.id });
+    expect(onlySeal2Csv).toContain('财务专用章');
+    expect(onlySeal2Csv).not.toContain('公司公章');
+    expect(onlySeal2Csv).not.toContain('营业执照');
+    s.close();
   });
 });

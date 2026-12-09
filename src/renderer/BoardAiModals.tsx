@@ -233,7 +233,7 @@ export function BoardHarvestModal({
         <div className="v5-fileai-off" data-testid="board-harvest-ai-off">
           <div className="kb-ai off"><Icon name="wand" size={14} /> AI 模型：<b>未开启</b></div>
           <p className="muted">
-            开启本机或云端 AI 模型后，素库会自动梳理看板上的文件、便签与分析洞察卡，对照已有知识库识别「新建 / 合并补充 / 口径冲突」并附带完整文件出处。
+            开启本机或云端 AI 模型后，文枢会自动梳理看板上的文件、便签与分析洞察卡，对照已有知识库识别「新建 / 合并补充 / 口径冲突」并附带完整文件出处。
           </p>
         </div>
       ) : (

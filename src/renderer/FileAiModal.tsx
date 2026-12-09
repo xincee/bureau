@@ -203,7 +203,7 @@ export function FileAiModal({
         <div className="v5-fileai-off" data-testid="fileai-off">
           <div className="kb-ai off"><Icon name="wand" size={14} /> AI 模型：<b>未开启</b></div>
           <p className="muted">
-            开启本机模型（例如 Ollama + qwen2.5vl:7b）后，素库可以直接读文档内容、看图片/截图，告诉你每个文件是什么，并给出建议目录和新文件名；你点确认后才会写入备注或挪动文件。
+            开启本机模型（例如 Ollama + qwen2.5vl:7b）后，文枢可以直接读文档内容、看图片/截图，告诉你每个文件是什么，并给出建议目录和新文件名；你点确认后才会写入备注或挪动文件。
           </p>
         </div>
       ) : applied ? (

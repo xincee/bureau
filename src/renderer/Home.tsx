@@ -22,6 +22,7 @@ export type HomeGo =
   | { kind: 'onboarding' }
   | { kind: 'projects' }
   | { kind: 'project'; id: number }
+  | { kind: 'admin' }
   | { kind: 'settings'; tab?: 'folders' | 'general' | 'backup' }
   | { kind: 'knowledge'; tab?: 'entries' | 'ask' | 'drafts'; state?: 'stale' };
 
@@ -62,6 +63,10 @@ export function HomeView({ state, dataVersion, go, onSelect, onOrganizeQueue, on
   const driveLabel = daily?.primaryDrive
     ? (daily.primaryDrive.drive.endsWith('\\') ? `${daily.primaryDrive.drive.slice(0, 2)} 盘` : daily.primaryDrive.drive)
     : '';
+  const adminOpenLoans = d.admin?.openLoanCount ?? 0;
+  const adminLowStock = d.admin?.lowStockCount ?? 0;
+  const adminExpiringSoon = d.admin?.expiringSoonCount ?? 0;
+  const adminAlertCount = adminOpenLoans + adminLowStock + adminExpiringSoon;
   return (
     <div className="page home" data-testid="home">
       <div className="home-head">
@@ -159,6 +164,15 @@ export function HomeView({ state, dataVersion, go, onSelect, onOrganizeQueue, on
           <div className="dash-label"><Icon name="share" size={15} /> 社媒</div>
           <div className="dash-num">{d.publish.待剪 + d.publish.待发}</div>
           <div className="muted small">待剪 {d.publish.待剪} · 待发 {d.publish.待发}</div>
+        </div>
+        <div className="dash-card stat" onClick={() => go({ kind: 'admin' })} data-testid="dash-admin">
+          <div className="dash-label"><Icon name="box" size={15} /> 行政与公章</div>
+          <div className={`dash-num ${adminAlertCount > 0 ? 'warn-text' : ''}`}>
+            {adminAlertCount > 0 ? adminAlertCount : (d.admin?.itemCount ?? 0)}
+          </div>
+          <div className="muted small">
+            借出未还 {adminOpenLoans} · 低库存 {adminLowStock} · 即将到期 {adminExpiringSoon} · 用印 {d.admin?.sealUsageCount ?? 0} 次
+          </div>
         </div>
 
         <div className="dash-card wide">

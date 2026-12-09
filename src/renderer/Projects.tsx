@@ -1217,7 +1217,7 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
         </button>
         <span className="spacer" />
         <span className="muted small" data-testid="board-status">
-          {counts.files - counts.dangling} 个文件{counts.dangling ? <span className="warn-text"> · 另有 {counts.dangling} 张卡片的文件已不在素库</span> : null}{counts.kb ? ` · ${counts.kb} 张知识卡` : ''} · {board.edges.length} 条连线 ·{' '}
+          {counts.files - counts.dangling} 个文件{counts.dangling ? <span className="warn-text"> · 另有 {counts.dangling} 张卡片的文件已不在文枢</span> : null}{counts.kb ? ` · ${counts.kb} 张知识卡` : ''} · {board.edges.length} 条连线 ·{' '}
           {saving === 'saved' ? '已自动保存' : saving === 'error' ? <span className="warn-text">保存失败</span> : '保存中…'}
         </span>
       </div>
@@ -1243,8 +1243,8 @@ function BoardCanvas({ projectId, state, dataVersion, onSelect, onChanged, apiRe
           const kbIds = kbIdsFromDrop(e);
           if (kbIds.length) return void addKnowledge(kbIds, { x: at.x - KB_CARD_W / 2, y: at.y - KB_CARD_H / 2 });
           const r = await idsFromDrop(e);
-          if (r.missing.length && !r.ids.length) toast('这些文件还不在素库里。先把所在文件夹关联进来，再拖到画布上。', 'info');
-          else if (r.missing.length) toast(`${r.missing.length} 个文件不在素库里，没有加到画布`, 'info');
+          if (r.missing.length && !r.ids.length) toast('这些文件还不在文枢里。先把所在文件夹关联进来，再拖到画布上。', 'info');
+          else if (r.missing.length) toast(`${r.missing.length} 个文件不在文枢里，没有加到画布`, 'info');
           await addFiles(r.ids, { x: at.x - CARD_W / 2, y: at.y - CARD_H / 2 });
         }}
         data-testid="board-canvas"
@@ -1704,13 +1704,13 @@ function BoardItemView({
     body = (
       <div className={`pb-file ${dangling ? 'dangling' : ''}`} title={file?.path ?? it.filePath}>
         <div className="pb-thumb">
-          {file ? <Thumb f={file} hover={false} /> : <div className="ph"><Icon name="file" size={28} /><div className="ph-note">文件已不在素库里</div></div>}
+          {file ? <Thumb f={file} hover={false} /> : <div className="ph"><Icon name="file" size={28} /><div className="ph-note">文件已不在文枢里</div></div>}
           {fstate === 'offline' && <span className="badge-off">离线</span>}
           {fstate === 'missing' && <span className="badge-off">找不到原文件</span>}
         </div>
         <div className="pb-fname">{file?.name ?? it.fileName}</div>
         <div className="pb-fsub">
-          {dangling ? <span className="warn-text">已移出素库 · 原位置 {it.filePath}</span> : (
+          {dangling ? <span className="warn-text">已移出文枢 · 原位置 {it.filePath}</span> : (
             <>
               <span className="cat-dot" style={{ background: catColor(file!.category) }} />
               {file!.category ?? '未分类'}<span className="muted"> · {fmtSize(file!.size)}</span>
@@ -1883,7 +1883,7 @@ function ProjectFiles({ projectId, state, onSelect }: { projectId: number; state
   for (const c of cards) {
     const fr = frameOf(c, frames);
     const f = c.fileId !== null ? files.get(c.fileId) : undefined;
-    const key = fr ? `分组「${fr.text || '未命名'}」` : `${f?.category ?? (f ? '未分类' : '已不在素库')}`;
+    const key = fr ? `分组「${fr.text || '未命名'}」` : `${f?.category ?? (f ? '未分类' : '已不在文枢')}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(c);
   }
@@ -1901,7 +1901,7 @@ function ProjectFiles({ projectId, state, onSelect }: { projectId: number; state
                 const f = c.fileId !== null ? files.get(c.fileId) : undefined;
                 return (
                   <tr key={c.id} onClick={() => f && onSelect(f.id)} style={{ cursor: f ? 'pointer' : 'default' }}>
-                    <td>{f?.name ?? c.fileName}{!f && <span className="mini-badge off">已不在素库</span>}{f && b.fileState[f.id] === 'offline' && <span className="mini-badge off">离线</span>}</td>
+                    <td>{f?.name ?? c.fileName}{!f && <span className="mini-badge off">已不在文枢</span>}{f && b.fileState[f.id] === 'offline' && <span className="mini-badge off">离线</span>}</td>
                     <td className="muted small path">{f?.path ?? c.filePath}</td>
                     <td>{f?.category ?? ''}</td>
                     <td className="small">{f ? state.fields.filter((fd) => f.fields[String(fd.id)]).map((fd) => `${fd.name}：${fieldText(f.fields[String(fd.id)])}`).join('；') : ''}</td>
@@ -2118,7 +2118,7 @@ export async function renderSnapshot(board: Snap, files: Map<number, FileRow>): 
       else wrapText(f?.name ?? it.fileName, it.x + 10, it.y + th + 20, it.w - 20, it.y + th + 22, 16);
       g.fillStyle = f || kn ? (f?.category && PAPER.category[f.category]) || PAPER.categoryOther : PAPER.missing;
       g.font = `12px ${font}`;
-      g.fillText(kn ? (it.kbId === null ? '知识（已删除）' : '知识') : f ? f.category ?? '未分类' : '已不在素库', it.x + 10, it.y + (kn ? 20 : th + 42));
+      g.fillText(kn ? (it.kbId === null ? '知识（已删除）' : '知识') : f ? f.category ?? '未分类' : '已不在文枢', it.x + 10, it.y + (kn ? 20 : th + 42));
     }
   }
   return c.toDataURL('image/png');

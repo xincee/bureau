@@ -616,6 +616,7 @@ export class Api {
       rules: rules.listRules(this.store).filter((r) => r.enabled).length,
       projects: projects.listProjects(this.store, { archived: false }).slice(0, 6),
       kb: kb.kbCounts(this.store),
+      admin: admin.adminSummary(this.store),
     };
   }
 
@@ -1812,6 +1813,28 @@ export class Api {
   adminExportSealLedger(opts: { itemId?: number } = {}) {
     return admin.exportSealLedgerMarkdown(this.store, opts);
   }
+  adminExportSealLedgerCsv(opts: { itemId?: number } = {}) {
+    return admin.exportSealLedgerCsv(this.store, opts);
+  }
+  adminExportItemsCsv() {
+    return admin.exportAdminItemsCsv(this.store);
+  }
+  async adminSaveCsv(kind: 'seals' | 'items', opts: { itemId?: number } = {}): Promise<{ file: string; rows: number } | null> {
+    const isSeals = kind === 'seals';
+    const csv = isSeals ? admin.exportSealLedgerCsv(this.store, opts) : admin.exportAdminItemsCsv(this.store);
+    const rows = isSeals ? admin.sealLedgerLogs(this.store, opts).length : admin.listAdminItems(this.store).length;
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const dateTag = reminders.ymd().replace(/-/g, '');
+    const r = await dialog.showSaveDialog(win, {
+      title: isSeals ? '导出用印审计台账 CSV' : '导出行政物料台账 CSV',
+      defaultPath: isSeals ? `文枢-用印台账-${dateTag}.csv` : `文枢-行政物料台账-${dateTag}.csv`,
+      filters: [{ name: 'Excel CSV 表格', extensions: ['csv'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    fs.mkdirSync(path.dirname(r.filePath), { recursive: true });
+    fs.writeFileSync(r.filePath, csv, 'utf8');
+    return { file: r.filePath, rows };
+  }
   async adminPickImageFile(): Promise<{ name: string; dataUrl: string } | null> {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const r = await dialog.showOpenDialog(win, {
@@ -1827,6 +1850,18 @@ export class Api {
     const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
     const b64 = fs.readFileSync(fp).toString('base64');
     return { name: path.basename(fp), dataUrl: `data:${mime};base64,${b64}` };
+  }
+  async adminPickStampFile() {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择要盖章的合同 / 报价单（支持 PDF 或图片）',
+      properties: ['openFile'],
+      filters: [{ name: '支持的文件 (PDF / 图片)', extensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp'] }],
+    });
+    const fp = r.canceled ? null : r.filePaths[0];
+    if (!fp) return null;
+    const res = await this.inboxFromPath(fp);
+    return res.file;
   }
   async adminApplySeal(input: {
     sealItemId: number;

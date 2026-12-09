@@ -281,6 +281,7 @@ CREATE TABLE IF NOT EXISTS admin_items (
   file_id INTEGER, file_name TEXT DEFAULT '', note TEXT DEFAULT '',
   supplier TEXT DEFAULT '', unit_price TEXT DEFAULT '',
   seal_image TEXT DEFAULT '', seal_mm REAL DEFAULT 42, seal_pin_hash TEXT DEFAULT '',
+  expire_date TEXT DEFAULT '',
   created_at INTEGER, updated_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_admin_items_file ON admin_items(file_id);
@@ -441,6 +442,7 @@ export class Store {
     this.addColumn('admin_items', 'seal_image', "TEXT DEFAULT ''");
     this.addColumn('admin_items', 'seal_mm', 'REAL DEFAULT 42');
     this.addColumn('admin_items', 'seal_pin_hash', "TEXT DEFAULT ''");
+    this.addColumn('admin_items', 'expire_date', "TEXT DEFAULT ''");
     this.addColumn('admin_logs', 'file_id', 'INTEGER');
     this.addColumn('admin_logs', 'file_name', "TEXT DEFAULT ''");
     this.addColumn('admin_logs', 'batch_id', "TEXT DEFAULT ''");

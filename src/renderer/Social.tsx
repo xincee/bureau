@@ -69,7 +69,7 @@ export function SocialView({ state, dataVersion, onSelect, onChanged }: { state:
                     <div key={p.id} className="pub-card" draggable onDragStart={() => setDragId(p.id)} onClick={() => setEdit({ ...p })} data-testid="pub-card">
                       <div className="pub-thumb">{mf ? <Thumb f={mf} hover={false} /> : <div className="ph"><Icon name="file" /></div>}</div>
                       <div className="pub-meta">
-                        <div className="pub-name" title={p.fileName}>{p.fileName || '（文件已移出素库）'}</div>
+                        <div className="pub-name" title={p.fileName}>{p.fileName || '（文件已移出文枢）'}</div>
                         <div className="row gap center small"><span className="pill">{p.platform}</span>{p.account && <span className="muted">{p.account}</span>}</div>
                         <div className="small muted">{p.date ? `${col === '已发' ? '发布于' : '计划'} ${p.date}` : '未排期'}{p.link ? ' · 有链接' : ''}</div>
                         <div className="pub-actions" onClick={(e) => e.stopPropagation()}>

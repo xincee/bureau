@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ADMIN_ITEM_CATEGORIES, ADMIN_ITEM_STATUS_LABEL, ADMIN_PHONE_STATUS_LABEL, ADMIN_SOCIAL_PLATFORMS,
-  ADMIN_SOCIAL_STATUS_LABEL, api, fmtDate, formatAdminLogAction,
+  ADMIN_SOCIAL_STATUS_LABEL, api, fmtDate, formatAdminLogAction, today,
   type AdminItem, type AdminItemInput, type AdminLog, type AdminPhone, type AdminPhoneInput,
   type AdminPhoneStatus, type AdminSocialAccountInput, type AppState, type PersonHandover,
 } from './api';
@@ -12,6 +12,14 @@ import {
 import { attempt, confirmDialog, Icon, toast } from './ui';
 
 type AdminTab = 'phones' | 'seals' | 'items' | 'handover';
+
+function expireDaysLeft(expireDate: string, todayStr: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expireDate)) return null;
+  const target = Date.parse(`${expireDate}T00:00:00Z`);
+  const base = Date.parse(`${todayStr}T00:00:00Z`);
+  if (Number.isNaN(target) || Number.isNaN(base)) return null;
+  return Math.round((target - base) / 86400000);
+}
 
 export function AdminView({
   state,
@@ -49,6 +57,7 @@ export function AdminView({
   const [onlyLow, setOnlyLow] = useState(false);
   const [onlyOpenLoans, setOnlyOpenLoans] = useState(false);
   const [sealQ, setSealQ] = useState('');
+  const [sealFilterId, setSealFilterId] = useState(0);
 
   // Modals
   const [editItem, setEditItem] = useState<(AdminItemInput & { fileName?: string; hasSealPin?: boolean }) | null>(null);
@@ -122,14 +131,39 @@ export function AdminView({
 
   const logs = useMemo(() => (onlyOpenLoans ? allLogs.filter((l) => l.action === 'checkout' && l.itemMode === 'reusable' && l.remainingQty > 0) : allLogs), [allLogs, onlyOpenLoans]);
 
-  const sealItems = useMemo(() => {
-    const base = allItems.filter((x) => x.category === '证件印章');
-    const q = sealQ.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter((x) => [x.code, x.name, x.spec, x.location, x.custodian, x.note].join(' ').toLowerCase().includes(q));
-  }, [allItems, sealQ]);
+  const allSealItems = useMemo(() => allItems.filter((x) => x.category === '证件印章'), [allItems]);
 
-  const sealLogs = useMemo(() => allLogs.filter((l) => l.action === 'seal' || l.itemCategory === '证件印章'), [allLogs]);
+  const sealItems = useMemo(() => {
+    const q = sealQ.trim().toLowerCase();
+    if (!q) return allSealItems;
+    return allSealItems.filter((x) => [x.code, x.name, x.spec, x.location, x.custodian, x.note].join(' ').toLowerCase().includes(q));
+  }, [allSealItems, sealQ]);
+
+  const sealLogs = useMemo(
+    () => allLogs.filter((l) => (l.action === 'seal' || l.itemCategory === '证件印章') && (!sealFilterId || l.itemId === sealFilterId)),
+    [allLogs, sealFilterId],
+  );
+
+  const exportCsv = (kind: 'seals' | 'items', opts: { itemId?: number } = {}) =>
+    attempt(async () => {
+      const res = await api.adminSaveCsv(kind, opts);
+      if (res) toast(`已导出 ${res.rows} 条记录到 ${res.file}`, 'ok');
+      return res;
+    });
+
+  const todayStr = today();
+  const renderExpireMeta = (it: AdminItem) => {
+    if (!it.expireDate) return null;
+    const daysLeft = expireDaysLeft(it.expireDate, todayStr);
+    const isWarn = it.status !== 'retired' && daysLeft !== null && daysLeft <= 30;
+    const warnText = daysLeft === null ? '' : daysLeft < 0 ? `已过期 ${-daysLeft} 天` : daysLeft === 0 ? '今天到期' : `${daysLeft} 天后到期`;
+    return (
+      <span>
+        到期日：<b className="mono">{it.expireDate}</b>
+        {isWarn && <span className="v5-status-pill is-warn" style={{ marginLeft: 4 }}>{warnText}</span>}
+      </span>
+    );
+  };
 
   const deviceOptions = allItems.filter((i) => i.mode === 'reusable' && i.status !== 'retired');
   const allPlatforms = [...new Set([...ADMIN_SOCIAL_PLATFORMS, ...state.platforms, ...phones.flatMap((p) => p.accounts.map((a) => a.platform))])];
@@ -336,13 +370,31 @@ export function AdminView({
         <div className="v5-admin-section" data-testid="admin-seals-pane">
           <div className="v5-admin-toolbar">
             <input className="input input-sm" value={sealQ} onChange={(e) => setSealQ(e.target.value)} placeholder="搜印章名称、编号、保管人、格口位置…" />
+            <select
+              className="input input-sm"
+              value={sealFilterId}
+              onChange={(e) => setSealFilterId(Number(e.target.value))}
+              data-testid="admin-seal-filter"
+            >
+              <option value={0}>全部印章</option>
+              {allSealItems.map((s) => (
+                <option key={s.id} value={s.id}>{s.code ? `${s.code} · ${s.name}` : s.name}</option>
+              ))}
+            </select>
             <div className="spacer" />
             <button
               className="btn btn-sm"
-              onClick={() => attempt(async () => { const md = await api.adminExportSealLedger(); await api.copyText(md); }, '已复制《用印审计台账》Markdown')}
+              onClick={() => attempt(async () => { const md = await api.adminExportSealLedger({ itemId: sealFilterId || undefined }); await api.copyText(md); }, '已复制《用印审计台账》Markdown')}
               data-testid="admin-seal-ledger-copy"
             >
               <Icon name="copy" size={14} /> 复制《用印台账》
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => void exportCsv('seals', { itemId: sealFilterId || undefined })}
+              data-testid="admin-seal-csv-export"
+            >
+              <Icon name="file" size={14} /> 导出 CSV
             </button>
             <button
               className="btn btn-sm"
@@ -410,6 +462,7 @@ export function AdminView({
                       <span>尺寸：<b className="mono">{seal.sealMm} mm</b></span>
                       {seal.custodian && <span>保管人：<b>{seal.custodian}</b></span>}
                       {seal.location && <span>存放格口：<b>{seal.location}</b></span>}
+                      {renderExpireMeta(seal)}
                       {seal.fileId && <button className="link small" onClick={() => onSelectFile(seal.fileId!)}>备案件：{seal.fileName}</button>}
                     </div>
                     {seal.note && <div className="muted small">{seal.note}</div>}
@@ -498,6 +551,9 @@ export function AdminView({
               仅看库存预警
             </label>
             <div className="spacer" />
+            <button className="btn btn-sm" onClick={() => void exportCsv('items')} data-testid="admin-items-csv-export">
+              <Icon name="file" size={14} /> 导出 CSV
+            </button>
             <button className="btn btn-sm" onClick={() => setBatchCheckoutOpen(true)} data-testid="admin-batch-checkout">
               <Icon name="layers" size={14} /> 批量打包借出
             </button>
@@ -561,6 +617,7 @@ export function AdminView({
                     {it.spec && <span>规格：<b>{it.spec}</b></span>}
                     {it.location && <span>存放点：<b>{it.location}</b></span>}
                     {it.custodian && <span>默认保管人：<b>{it.custodian}</b></span>}
+                    {renderExpireMeta(it)}
                     {it.supplier && <span>供应商：<b>{it.supplier}</b></span>}
                     {it.unitPrice && <span>单价/MOQ：<b>{it.unitPrice}</b></span>}
                     {it.linkedPhones.map((ph) => (

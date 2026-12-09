@@ -61,7 +61,7 @@ export function DupesView({ onSelect }: { onSelect: (id: number) => void }) {
   return (
     <div className="page">
       <h2>查重</h2>
-      <p className="muted">按文件指纹（大小 + 开头和结尾的内容）找出的疑似重复。点「核对完整内容」会逐字节计算确认。素库只提示，不会删除任何文件。</p>
+      <p className="muted">按文件指纹（大小 + 开头和结尾的内容）找出的疑似重复。点「核对完整内容」会逐字节计算确认。文枢只提示，不会删除任何文件。</p>
       {list === null ? <div className="muted">加载中…</div> : list.length === 0 ? <div className="empty-state">没有发现重复文件。</div> : null}
       {list?.map((g) => (
         <div className="proposal" key={g.hash}>

@@ -104,7 +104,7 @@ export function OnboardingModal({
       footer={
         result ? (
           <button className="btn btn-primary" onClick={onDone} data-testid="onboarding-finish">
-            完成并进入素库
+            完成并进入文枢
           </button>
         ) : step === 1 ? (
           <>
@@ -318,7 +318,7 @@ export function OnboardingModal({
               <div className="small">
                 {result
                   ? `已使用「${result.templateName}」模板为 ${result.indexedFiles} 个文件建立索引，所有原始文件都留在原位置。`
-                  : `当前为「${activeSummary.templateName}」模板的预扫描预览：确认后仅将索引与分类写入素库数据库，原文件字节不变。`}
+                  : `当前为「${activeSummary.templateName}」模板的预扫描预览：确认后仅将索引与分类写入文枢数据库，原文件字节不变。`}
               </div>
             </div>
           </div>

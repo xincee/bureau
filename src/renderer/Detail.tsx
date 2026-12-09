@@ -95,7 +95,7 @@ export function Detail({ id, state, onChanged, onSelect, dataVersion = 0, onClos
     <aside className="detail" data-testid="detail">
       <div className={`detail-preview ${f.kind === 'video' || f.kind === 'image' || f.kind === 'design' ? '' : 'small'}`}>
         {f.kind === 'video' && playing && !offline ? (
-          <video src={mediaUrl(f.id)} controls autoPlay className="preview-video" onError={() => { toast('这个视频的编码无法在素库里播放，请用默认程序打开', 'error'); setPlaying(false); }} />
+          <video src={mediaUrl(f.id)} controls autoPlay className="preview-video" onError={() => { toast('这个视频的编码无法在文枢里播放，请用默认程序打开', 'error'); setPlaying(false); }} />
         ) : (
           <div className="preview-thumb" onClick={() => f.kind === 'video' && !offline && setPlaying(true)}>
             <Thumb f={f} hover={false} />

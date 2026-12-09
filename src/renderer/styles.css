@@ -362,7 +362,7 @@ button.chip { cursor: pointer; }
 /* Layout */
 .app { display: flex; flex-direction: column; height: 100%; }
 .topbar { display: flex; align-items: center; gap: 16px; height: 56px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
-.brand { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 700; letter-spacing: 1px; width: 196px; }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 700; letter-spacing: 1px; white-space: nowrap; flex: none; min-width: 196px; }
 .logo { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, var(--brand-a), var(--brand-b)); color: var(--on-brand); font-size: 16px; }
 .search { flex: 1; max-width: 720px; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; background: var(--search-bg); border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
 .search:focus-within { background: var(--control-bg); border-color: var(--primary); box-shadow: 0 0 0 3px var(--focus-ring); }
